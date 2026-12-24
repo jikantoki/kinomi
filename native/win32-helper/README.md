@@ -44,6 +44,13 @@ echo {"id":2,"cmd":"foreground"} | .\kinomi-helper.exe
 | `type` | `text, expectTitle?` | 同上 |
 | `key` | `keys:["ctrl","s"], expectTitle?` | 同上 |
 | `scroll` | `x, y, deltaY, deltaX?, expectTitle?`（120=1ノッチ） | 同上 |
+| `alarm` | `seconds?`（既定10、上限600）, `maxVolume?`（既定true） | `{done, seconds, maxVolume}`（鳴り終わってから応答） |
+
+`alarm` は作業完了通知用。`maxVolume` 時は `VK_VOLUME_UP` を50回送って
+マスター音量を最大化し（ミュートも通常はこれで解除される）、
+`Beep()` で 880Hz / 1320Hz を0.4秒間隔で交互に鳴らし続ける。
+寝ていても気づける音量になる代わり、**元の音量には戻らない**ので注意。
+ヘルパーが無い環境向けの PowerShell フォールバック等は `src/alarm.js` 参照。
 
 座標は仮想画面（全モニタ）の物理ピクセル。プロセスは Per-Monitor DPI Aware V2 を
 宣言するので、スクリーンショットのピクセル座標とそのまま一致する想定。
@@ -77,3 +84,5 @@ Windows機でビルド後に確認すること。
       座標とスクショのピクセルが一致するか
 - [ ] Excel・ブラウザ・リモートデスクトップ内アプリへのクリック/入力
 - [ ] `expectTitle` 不一致時に本当に入力されないか
+- [ ] `alarm` で音量が最大化され、指定秒数鳴って応答が返るか
+      （`echo {"id":3,"cmd":"alarm","args":{"seconds":3}} | .\kinomi-helper.exe`）

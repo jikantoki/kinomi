@@ -45,10 +45,68 @@ cd android\android
 
 生成先は `android\android\app\build\outputs\apk\debug\app-debug.apk` です。
 
+## アラーム（完了・承認要求を大きい音で知らせる）
+
+作業を頼んで寝てしまっても気づけるよう、承認要求とタスク完了/失敗の通知受信時に
+アラームを鳴らせます（画面の「アラーム」欄、既定ON、「アラームテスト」で確認可能）。
+
+- Web側: `../web/alarm.js` が Capacitor プラグイン `KinomiAlarm` を優先し、
+  無ければ Web Audio（gain最大）＋振動＋WakeLock にフォールバックします。
+  ブラウザでは端末音量・マナーモードは上書きできません。
+- Android側: `native/KinomiAlarmPlugin.java` が `STREAM_ALARM` の音量を最大化し
+  （元の音量は保存して終了時に復元）、アラーム音を `USAGE_ALARM` でループ再生
+  しながら振動します。既定30秒で自動停止、「止める」でも止まります。
+
+### 組み込み手順（`npx cap add android` の後）
+
+1. `native/KinomiAlarmPlugin.java` を
+   `android/android/app/src/main/java/xyz/enoki/kinomi/` へコピーする。
+2. `MainActivity.java` にプラグインを登録する:
+
+```java
+package xyz.enoki.kinomi;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(KinomiAlarmPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+```
+
+3. `android/android/app/src/main/AndroidManifest.xml` の `<manifest>` 直下に
+   権限を追加する（いずれも通常権限で、実行時許可ダイアログは出ません）:
+
+```xml
+<uses-permission android:name="android.permission.VIBRATE" />
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+<!-- 将来プッシュ通知で起こす場合に必要（Android 13+ は実行時許可も必要） -->
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+```
+
+### 鳴る条件と限界（正直なところ）
+
+- アラームストリームはマナーモード（サイレント/バイブ）でも鳴るのが Android の
+  仕様です。ただし端末メーカーの実装差で例外があり得ます。
+- 「おやすみモード（Do Not Disturb）」でアラームが許可されていない設定だと
+  鳴らないことがあります。おやすみモード側でアラーム許可を確認してください。
+- アプリのプロセスが殺されている間は鳴りません。現状はアプリ表示中の
+  ポーリング受信が前提で、バックグラウンドで起こす仕組み（FCM＋
+  フルスクリーン通知等）は未実装です。寝る前にアプリを開いたままにしてください。
+- 音量最大化はアラームストリームのみで、メディア音量等は変えません。
+  終了時に元の音量へ戻します。
+
 ## 注意・未確認事項
 
 - **実機ビルド・実機動作は未確認です**（この環境ではAndroid SDKが無いため）。
   Capacitorのバージョン（`^6.0.0`）も実機確認時に最新へ合わせてください。
+- アラームプラグイン（`native/KinomiAlarmPlugin.java`）も**未コンパイル・実機未確認**です。
+  実機では「アラームテスト」で、最大音量再生・振動・30秒自動停止・音量復元・
+  マナーモード/おやすみモードでの挙動を確認してください。
 - サーバーURLが `http://`（平文）の場合、Androidのクリアテキスト通信制限で
   接続できないことがあります。原則 `https://`（Cloudflare Tunnel等）を使ってください。
   LAN内の検証で平文が必要な場合は、生成されたAndroidManifestへの

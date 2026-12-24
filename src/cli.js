@@ -97,6 +97,7 @@ if (subcommand === 'queue-run') {
         requestApproval,
         webhooks: config.webhooks,
         webhookPermissions: config.webhookPermissions,
+    alarm: config.alarm,
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
       });
       saveTask(st);

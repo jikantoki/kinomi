@@ -32,6 +32,8 @@
   .approval { border-color:#8a6d2f; }
   .countdown { color:#e8c15a; font-variant-numeric:tabular-nums; }
   .empty { color:var(--muted); font-size:13px; }
+  label.check { display:flex; align-items:center; gap:8px; color:var(--text); font-size:14px; }
+  label.check input { width:auto; }
   pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
 </style>
 </head>
@@ -107,10 +109,24 @@
   </section>
 
   <section>
+    <h2>アラーム</h2>
+    <label class="check"><input type="checkbox" id="alarmAuto" checked>
+      承認要求・タスク完了の通知で自動的に大きい音を鳴らす</label>
+    <div class="row">
+      <button id="alarmTestBtn">アラームテスト</button>
+      <button id="alarmStopBtn">止める</button>
+      <span id="alarmStatus" class="status"></span>
+    </div>
+    <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
+      ブラウザでは端末の音量やマナーモードは上書きできません。</p>
+  </section>
+
+  <section>
     <h2>ログ</h2>
     <pre id="log" class="log"></pre>
   </section>
 </main>
+<script type="module" src="alarm.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

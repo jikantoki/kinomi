@@ -140,6 +140,9 @@ export function createGuiClient({
     ping: () => call('ping'),
     foreground: () => call('foreground'),
     screenshot: () => call('screenshot'),
+    alarm({ seconds = 10, maxVolume = true } = {}) {
+      return call('alarm', { seconds, maxVolume }, { timeout: (seconds + 15) * 1000 });
+    },
     move({ x, y, expectTitle } = {}) {
       checkPoint(x, y);
       return call('move', { x, y, ...(expectTitle ? { expectTitle } : {}) });

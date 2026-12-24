@@ -63,6 +63,7 @@ ipcMain.handle('task:start', async (_e, instruction) => {
     permissionSettings: config.permissions,
     webhooks: config.webhooks,
     webhookPermissions: config.webhookPermissions,
+    alarm: config.alarm,
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
     requestApproval: ({ command, purpose, reasons, cwd }) => new Promise((resolve) => {

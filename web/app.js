@@ -10,7 +10,28 @@ const store = {
   set token(v) { v ? localStorage.setItem('kinomi.token', v) : localStorage.removeItem('kinomi.token'); },
   get deviceId() { return localStorage.getItem('kinomi.deviceId') || ''; },
   set deviceId(v) { v ? localStorage.setItem('kinomi.deviceId', v) : localStorage.removeItem('kinomi.deviceId'); },
+  get alarmAuto() { return localStorage.getItem('kinomi.alarmAuto') !== '0'; }, // 既定ON
+  set alarmAuto(v) { localStorage.setItem('kinomi.alarmAuto', v ? '1' : '0'); },
 };
+
+// ---- アラーム（alarm.js。Androidではネイティブ、ブラウザではWeb Audio） ----
+
+async function ringAlarmNow(reason) {
+  const alarm = window.KinomiAlarm;
+  if (!alarm) { log('アラーム未読込のため鳴らせませんでした'); return; }
+  try {
+    const result = await alarm.ringAlarm({ seconds: 30 });
+    log(`アラーム: ${reason}（${result.method}、${result.seconds}秒）`);
+    setStatus('alarmStatus', `鳴らしています（${result.method}）`, 'ok');
+  } catch (err) {
+    log(`アラーム失敗: ${err.message}`);
+    setStatus('alarmStatus', `失敗: ${err.message}`, 'err');
+  }
+}
+
+function maybeRingAlarm(reason) {
+  if (store.alarmAuto) ringAlarmNow(reason);
+}
 
 let relayCursor = '';
 let pollTimer = null;
@@ -196,6 +217,7 @@ function addApproval(message) {
   });
   log(`承認要求を受信: ${id}`);
   renderApprovals();
+  maybeRingAlarm('承認要求');
 }
 
 async function respondApproval(id, decision) {
@@ -230,6 +252,9 @@ async function pollRelay() {
       if (approvals.delete(id)) renderApprovals();
     } else {
       log(`通知: ${message.title || type || JSON.stringify(message).slice(0, 80)}`);
+      if (/task\.(completed|failed)|queue\.completed/.test(type)) {
+        maybeRingAlarm(`タスク通知（${type}）`);
+      }
     }
   }
 }
@@ -296,6 +321,13 @@ $('sendTaskBtn').onclick = guard('taskStatus', sendTask);
 $('pollBtn').onclick = guard('connStatus', pollRelay);
 $('knowhowBtn').onclick = guard('knowhowStatus', refreshKnowhow);
 $('khShareBtn').onclick = guard('knowhowStatus', shareKnowhow);
+$('alarmAuto').checked = store.alarmAuto;
+$('alarmAuto').addEventListener('change', () => { store.alarmAuto = $('alarmAuto').checked; });
+$('alarmTestBtn').onclick = () => ringAlarmNow('テスト');
+$('alarmStopBtn').onclick = async () => {
+  await window.KinomiAlarm?.stopAlarm().catch(() => {});
+  setStatus('alarmStatus', '止めました');
+};
 
 refreshConnStatus();
 renderApprovals();

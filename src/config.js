@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG = {
   webhooks: [],
   webhookPermissions: {},
   github: { token: '', repo: '' },
+  alarm: { enabled: true, seconds: 15, maxVolume: true },
 };
 
 export function configPath() {
@@ -32,6 +33,7 @@ export function loadConfig(file = configPath()) {
       webhooks: raw.webhooks || [],
       webhookPermissions: raw.webhookPermissions || {},
       github: { token: '', repo: '', ...(raw.github || {}) },
+      alarm: { enabled: true, seconds: 15, maxVolume: true, ...(raw.alarm || {}) },
       permissions: {
         categories: { ...DEFAULT_PERMISSION_SETTINGS.categories, ...(raw.permissions?.categories || {}) },
         whitelist: raw.permissions?.whitelist || [],

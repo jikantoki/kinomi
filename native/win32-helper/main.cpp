@@ -2,7 +2,7 @@
 // stdin/stdout の JSON Lines プロトコルで Kinomi 本体（src/gui.js）とやり取りする。
 //   要求: {"id":1,"cmd":"click","args":{"x":100,"y":200,"button":"left","expectTitle":"メモ帳"}}
 //   応答: {"id":1,"ok":true,"result":{...}} / {"id":1,"ok":false,"error":"...","code":"..."}
-// コマンド: ping / foreground / screenshot / move / click / type / key / scroll
+// コマンド: ping / foreground / screenshot / move / click / type / key / scroll / alarm
 // 入力系は expectTitle 指定時、前面ウィンドウのタイトルが部分一致しないと入力せずエラー。
 // 外部依存なし（Win32 API + WIC のみ）。ビルドは build.ps1 参照。
 
@@ -498,6 +498,48 @@ bool doKey(const std::vector<std::string>& names, std::string& errMessage) {
   return sendInputs(inputs);
 }
 
+// ---------- アラーム（作業完了通知） ----------
+
+// VK_VOLUME_UP を連打してマスター音量を最大化する。
+// 1回で2%ずつ上がる環境が多いので、0%からでも届くよう50回送る。
+// ミュート中でも音量アップキーで解除されるのが通常のWindowsの挙動。
+bool maximizeVolume() {
+  std::vector<INPUT> inputs;
+  inputs.reserve(100);
+  for (int i = 0; i < 50; i++) {
+    INPUT down{};
+    down.type = INPUT_KEYBOARD;
+    down.ki.wVk = VK_VOLUME_UP;
+    down.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+    INPUT up = down;
+    up.ki.dwFlags |= KEYEVENTF_KEYUP;
+    inputs.push_back(down);
+    inputs.push_back(up);
+  }
+  return sendInputs(inputs);
+}
+
+// seconds 秒間、880Hz / 1320Hz を0.4秒間隔で交互に鳴らし続ける。
+// Beep() は既定の出力デバイスで鳴るため、音量最大化と組み合わせると
+// 寝ていても気づける音量になる。鳴り終わるまで応答を返さない（同期実行）。
+bool doAlarm(double seconds, bool maxVolume) {
+  if (maxVolume) maximizeVolume();  // 失敗しても鳴らすこと自体は試みる
+  const DWORD totalMs = (DWORD)(seconds * 1000.0);
+  const ULONGLONG start = GetTickCount64();
+  bool high = false;
+  while (true) {
+    ULONGLONG elapsed = GetTickCount64() - start;
+    if (elapsed >= totalMs) break;
+    DWORD remain = totalMs - (DWORD)elapsed;
+    DWORD dur = remain < 400 ? remain : 400;
+    // Beep が失敗する環境（サウンドデバイス無し等）では即座に戻るので、
+    // その場合は Sleep で時間を消化して無限ループを防ぐ。
+    if (!Beep(high ? 1320 : 880, dur)) Sleep(dur);
+    high = !high;
+  }
+  return true;
+}
+
 // ---------- スクリーンショット（GDI + WIC PNG） ----------
 
 template <typename T>
@@ -624,6 +666,20 @@ void handleRequest(const Value& req) {
     sendOk(id, "{\"format\":\"png\",\"width\":" + std::to_string(w) +
                ",\"height\":" + std::to_string(h) +
                ",\"base64\":" + jsonEscape(base64Encode(png)) + "}");
+    return;
+  }
+
+  if (cmd == "alarm") {
+    double seconds = args.getNum("seconds", 10);
+    if (seconds <= 0) {
+      sendError(id, "invalid_args", "alarm の seconds は正の数で指定してください");
+      return;
+    }
+    if (seconds > 600) seconds = 600;  // 鳴りっぱなし防止の上限（10分）
+    bool maxVolume = args.getBool("maxVolume", true);
+    doAlarm(seconds, maxVolume);
+    sendOk(id, "{\"done\":true,\"seconds\":" + std::to_string(seconds) +
+               ",\"maxVolume\":" + (maxVolume ? "true" : "false") + "}");
     return;
   }
 

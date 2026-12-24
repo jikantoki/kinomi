@@ -4,6 +4,8 @@ import { createTools, TOOL_DEFS, PHASE_TOOLS } from './tools.js';
 import { chatCompletion, extractToolCall } from './llm.js';
 import { isGitRepo, createCheckpoint, getDiffSummary } from './git.js';
 import { fireWebhooks } from './webhook.js';
+import { ringAlarm } from './alarm.js';
+import { createGuiClient } from './gui.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
 
@@ -64,6 +66,7 @@ export async function runTask({
   webhooks = [],
   webhookPermissions,
   resumeFrom = null,
+  alarm = null,
 }) {
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
@@ -79,6 +82,15 @@ export async function runTask({
   if (!resumeFrom && await isGitRepo(workspace).catch(() => false)) {
     state.checkpoint = await createCheckpoint(workspace, { label: instruction }).catch(() => null);
   }
+  const ring = () => {
+    if (alarm?.enabled) {
+      ringAlarm({
+        seconds: alarm.seconds ?? 15,
+        maxVolume: alarm.maxVolume !== false,
+        guiClient: process.platform === 'win32' ? createGuiClient() : undefined,
+      }).catch(() => {});
+    }
+  };
   const notify = (event) => {
     if (webhooks.length) {
       fireWebhooks(webhooks, event, {
@@ -104,7 +116,7 @@ export async function runTask({
     } catch (err) {
       state.status = 'failed';
       state.result = { summary: `LLM接続失敗: ${err.message}`, unverified: ['タスク未完了'] };
-      emit('failed'); notify('task.failed');
+      emit('failed'); notify('task.failed'); ring();
       return state;
     }
 
@@ -170,7 +182,7 @@ export async function runTask({
       if (await isGitRepo(workspace).catch(() => false)) {
         state.diffSummary = (await getDiffSummary(workspace).catch(() => null))?.text || '';
       }
-      emit('finished'); notify('task.completed');
+      emit('finished'); notify('task.completed'); ring();
       return state;
     }
 
@@ -219,6 +231,6 @@ export async function runTask({
     summary: `ステップ上限(${maxSteps})に達しました。フェーズ: ${state.phase}、変更ファイル: ${state.changedFiles.join(', ') || 'なし'}`,
     unverified: ['タスク未完了。途中成果と失敗記録を引き継いでください'],
   };
-  emit('exhausted'); notify('task.failed');
+  emit('exhausted'); notify('task.failed'); ring();
   return state;
 }
