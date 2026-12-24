@@ -117,6 +117,11 @@ async function init() {
   $('alarmMaxVolume').checked = config.alarm.maxVolume;
   $('alarmSeconds').value = config.alarm.seconds;
   $('sttCommand').value = config.stt?.command || config.voice?.sttCommand || '';
+  config.keepAwake = { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(config.keepAwake || {}) };
+  $('keepAwakeEnabled').checked = config.keepAwake.enabled;
+  $('keepAwakeDisplay').checked = config.keepAwake.preventDisplaySleep;
+  $('keepAwakeOnlyTask').checked = config.keepAwake.onlyDuringTask;
+  renderKeepAwakeStatus(config.keepAwakeStatus);
   renderPerms();
   taskFolder = config.workspace || '';
   if (taskFolder) await window.kinomi.rememberWorkfolder(taskFolder).catch(() => {});
@@ -126,7 +131,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.13。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.14。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -154,12 +159,37 @@ async function saveConfigFromForm(showMessage = true) {
     seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
   };
   config.stt = { ...(config.stt || {}), command: $('sttCommand').value.trim() };
-  await window.kinomi.saveConfig(config);
+  config.keepAwake = {
+    enabled: $('keepAwakeEnabled').checked,
+    preventDisplaySleep: $('keepAwakeDisplay').checked,
+    onlyDuringTask: $('keepAwakeOnlyTask').checked,
+  };
+  const keepAwakeStatus = await window.kinomi.saveConfig(config);
+  renderKeepAwakeStatus(keepAwakeStatus);
   if (!taskFolder && config.workspace) await setTaskFolder(config.workspace);
   else renderTaskFolder();
   if (showMessage) addMsg('設定を保存しました', 'sys');
 }
 $('save').onclick = () => saveConfigFromForm(true);
+
+function renderKeepAwakeStatus(status) {
+  const el = $('keepAwakeStatus');
+  if (!el) return;
+  if (!status) { el.textContent = '状態を確認中…'; return; }
+  if (status.active) {
+    el.textContent = status.type === 'prevent-display-sleep'
+      ? '● 回避中（画面オフ＋スリープを防止）'
+      : '● 回避中（スリープのみ防止、画面は消えます）';
+  } else if (!status.settings?.enabled) {
+    el.textContent = '○ 回避は無効です';
+  } else {
+    el.textContent = '○ 現在は回避していません（タスク開始で有効になります）';
+  }
+}
+// チェック変更は保存ボタンを待たず即反映する。
+for (const id of ['keepAwakeEnabled', 'keepAwakeDisplay', 'keepAwakeOnlyTask']) {
+  $(id).addEventListener('change', () => saveConfigFromForm(false).catch(() => {}));
+}
 
 
 function defaultFolder() {
@@ -544,6 +574,9 @@ $('send').onclick = async () => {
   } finally {
     running = false;
     $('send').disabled = false;
+    window.kinomi.getConfig()
+      .then((c) => renderKeepAwakeStatus(c.keepAwakeStatus))
+      .catch(() => {});
     renderHistory();
     refreshFolderInfo().catch(() => {});
     refreshWorkfolders().catch(() => {});
@@ -552,6 +585,7 @@ $('send').onclick = async () => {
 
 window.kinomi.onTaskEvent((event) => {
   renderCurrent(event.state);
+  if (event.keepAwakeStatus) renderKeepAwakeStatus(event.keepAwakeStatus);
   if (event.type === 'phase') addMsg(`フェーズ: ${PHASE_LABEL[event.phase]} ${event.summary || ''}`, 'sys');
   if (event.type === 'tool') {
     addMsg(`${event.ok ? '✓' : '✗'} ${event.name}`, 'sys');

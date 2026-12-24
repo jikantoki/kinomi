@@ -17,6 +17,8 @@ export const DEFAULT_CONFIG = {
   webhookPermissions: {},
   github: { token: '', repo: '' },
   alarm: { enabled: true, seconds: 15, maxVolume: true },
+  // 実行中のスリープ/画面オフ回避。onlyDuringTask=false なら常時回避する。
+  keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true },
   google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true },
 };
 
@@ -35,6 +37,7 @@ export function loadConfig(file = configPath()) {
       webhookPermissions: raw.webhookPermissions || {},
       github: { token: '', repo: '', ...(raw.github || {}) },
       alarm: { enabled: true, seconds: 15, maxVolume: true, ...(raw.alarm || {}) },
+      keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(raw.keepAwake || {}) },
       google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true, ...(raw.google || {}) },
       permissions: {
         categories: { ...DEFAULT_PERMISSION_SETTINGS.categories, ...(raw.permissions?.categories || {}) },

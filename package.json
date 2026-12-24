@@ -1,6 +1,6 @@
 {
   "author": "エノキ電気 / ENOKI ELECTRONICS",
-  "description": "自宅LLMで動くコーディングエージェント兼秘書のハーネス",
+  "description": "自宅で動くAIエージェント（自宅LLM用コーディングエージェント兼秘書のハーネス）",
   "devDependencies": {
     "electron": "45.8.2"
   },
@@ -13,5 +13,5 @@
     "server": "node server/server.js"
   },
   "type": "module",
-  "version": "0.13.0"
+  "version": "0.14.0"
 }

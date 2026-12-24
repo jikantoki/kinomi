@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { listUploads, saveUpload } from '../src/uploads.js';
 import { createWorkfolderStore, normalizeFolderPath } from '../src/workfolders.js';
 import { classifyAttachment, extractContext } from '../src/attachments.js';
 import { createCommandStt } from '../src/voice.js';
+import { normalizeKeepAwake, shouldKeepAwake } from '../src/keepawake.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
@@ -94,11 +95,56 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  createWindow();
+  applyKeepAwake(); // onlyDuringTask=false の常時回避を起動直後から効かせる
+});
 app.on('window-all-closed', () => {
   guiClient?.stop();
+  stopKeepAwakeBlocker();
   if (process.platform !== 'darwin') app.quit();
 });
+
+// --- スリープ/画面オフ回避（powerSaveBlocker） ---
+// prevent-display-sleep: 画面オフ＋システムスリープを防ぐ
+// prevent-app-suspension: システムスリープのみ防ぐ（画面は消える）
+// 手動ロック（Win+L等）や蓋閉じ・電源ボタンは止められない。
+let keepAwakeBlockerId = null;
+let keepAwakeBlockerType = null;
+let runningTaskCount = 0;
+
+function keepAwakeStatus() {
+  const settings = normalizeKeepAwake(loadConfig().keepAwake);
+  return {
+    active: keepAwakeBlockerId !== null && powerSaveBlocker.isStarted(keepAwakeBlockerId),
+    type: keepAwakeBlockerType,
+    settings,
+    taskRunning: runningTaskCount > 0,
+  };
+}
+
+function stopKeepAwakeBlocker() {
+  if (keepAwakeBlockerId !== null && powerSaveBlocker.isStarted(keepAwakeBlockerId)) {
+    powerSaveBlocker.stop(keepAwakeBlockerId);
+  }
+  keepAwakeBlockerId = null;
+  keepAwakeBlockerType = null;
+}
+
+function applyKeepAwake() {
+  const settings = normalizeKeepAwake(loadConfig().keepAwake);
+  const want = shouldKeepAwake(settings, runningTaskCount > 0);
+  const type = settings.preventDisplaySleep ? 'prevent-display-sleep' : 'prevent-app-suspension';
+  if (!want) {
+    stopKeepAwakeBlocker();
+  } else if (keepAwakeBlockerId === null || keepAwakeBlockerType !== type
+    || !powerSaveBlocker.isStarted(keepAwakeBlockerId)) {
+    stopKeepAwakeBlocker();
+    keepAwakeBlockerId = powerSaveBlocker.start(type);
+    keepAwakeBlockerType = type;
+  }
+  return keepAwakeStatus();
+}
 
 function gui() {
   guiClient ??= createGuiClient();
@@ -179,8 +225,13 @@ async function captureDesktop(workspace) {
   };
 }
 
-ipcMain.handle('config:get', () => loadConfig());
-ipcMain.handle('config:save', (_e, config) => { saveConfig(config); return true; });
+// keepAwakeStatus は保存対象ではない一時情報。preloadを増やさず既存IPCに載せて返す。
+ipcMain.handle('config:get', () => ({ ...loadConfig(), keepAwakeStatus: keepAwakeStatus() }));
+ipcMain.handle('config:save', (_e, config) => {
+  const { keepAwakeStatus: _ignored, ...rest } = config || {};
+  saveConfig(rest);
+  return applyKeepAwake(); // 設定変更を即反映し、現在の状態を返す
+});
 ipcMain.handle('tasks:list', () => loadTasks());
 const reminderStore = () => createReminderStore(path.join(path.dirname(configPath()), 'reminders.json'));
 ipcMain.handle('reminders:list', () => reminderStore().list());
@@ -247,6 +298,17 @@ ipcMain.handle('approval:answer', (_e, { id, approved }) => {
 });
 
 ipcMain.handle('task:start', async (_e, payload) => {
+  runningTaskCount += 1;
+  applyKeepAwake();
+  try {
+    return await startTask(payload);
+  } finally {
+    runningTaskCount = Math.max(0, runningTaskCount - 1);
+    applyKeepAwake();
+  }
+});
+
+async function startTask(payload) {
   const config = loadConfig();
   if (!config.llm.model) throw new Error('モデル名が未設定です');
 
@@ -352,11 +414,11 @@ ipcMain.handle('task:start', async (_e, payload) => {
       event.state.attachments = attachments;
       event.state.workspace = workspace;
       saveTask(event.state);
-      win.webContents.send('task:event', event);
+      win.webContents.send('task:event', { ...event, keepAwakeStatus: keepAwakeStatus() });
     },
   });
   state.attachments = attachments;
   state.workspace = workspace;
   saveTask(state);
   return state;
-});
+}

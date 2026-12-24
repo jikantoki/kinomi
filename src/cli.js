@@ -13,6 +13,7 @@ import { reviewDiff, formatReview } from './review.js';
 import { connectGoogle, googleDigest, startGoogleWatch, isGoogleConnected, googleWorkspace } from './google-service.js';
 import { exec } from 'node:child_process';
 import { runTask } from './agent.js';
+import { createKeepAwake, normalizeKeepAwake } from './keepawake.js';
 
 function parseArgs(argv) {
   const opts = { instruction: [] };
@@ -29,6 +30,10 @@ function parseArgs(argv) {
     else if (a === '--alarm-max-volume') opts.alarmMaxVolume = true;
     else if (a === '--no-alarm-max-volume') opts.alarmMaxVolume = false;
     else if (a === '--alarm-seconds') opts.alarmSeconds = Number(argv[++i]);
+    else if (a === '--keep-awake') opts.keepAwake = true;
+    else if (a === '--no-keep-awake') opts.keepAwake = false;
+    else if (a === '--keep-awake-display') opts.keepAwakeDisplay = true;
+    else if (a === '--no-keep-awake-display') opts.keepAwakeDisplay = false;
     else if (a === '--workspace-google' || a === '--workspace-scope') opts.googleWorkspace = true;
     else if (a === '--office') opts.office = true;
     else if (a === '--pdf') opts.pdf = true;
@@ -49,6 +54,23 @@ config.alarm = { enabled: true, seconds: 15, maxVolume: true, ...(config.alarm |
 if (opts.alarm !== undefined) config.alarm.enabled = opts.alarm;
 if (opts.alarmMaxVolume !== undefined) config.alarm.maxVolume = opts.alarmMaxVolume;
 if (opts.alarmSeconds) config.alarm.seconds = opts.alarmSeconds;
+config.keepAwake = normalizeKeepAwake(config.keepAwake);
+if (opts.keepAwake !== undefined) config.keepAwake.enabled = opts.keepAwake;
+if (opts.keepAwakeDisplay !== undefined) config.keepAwake.preventDisplaySleep = opts.keepAwakeDisplay;
+
+// CLIプロセスはタスク実行のためだけに存在するので、enabled なら実行中ずっと回避する
+// （onlyDuringTask の区別はElectron常駐時のみ意味を持つ）。失敗してもタスクは止めない。
+function startKeepAwakeForRun() {
+  if (!config.keepAwake.enabled) return null;
+  const ka = createKeepAwake({ preventDisplaySleep: config.keepAwake.preventDisplaySleep });
+  const result = ka.start();
+  if (result.ok) {
+    console.log(`スリープ回避: 有効（${result.method}${config.keepAwake.preventDisplaySleep ? '、画面オフも防止' : '、画面は消えます'}）`);
+  } else {
+    console.log(`スリープ回避: 有効化できませんでした（${result.reason}）。タスクは続行します`);
+  }
+  return ka;
+}
 
 if (subcommand === 'queue-add') {
   if (!opts.instruction) { console.error('使い方: node src/cli.js queue-add "タスク内容" [--workspace DIR]'); process.exit(1); }
@@ -155,6 +177,7 @@ if (subcommand === 'review') {
   process.exit(result.findings?.some((f) => f.severity === 'high') ? 2 : 0);
 }
 if (subcommand === 'queue-run') {
+  const keepAwake = startKeepAwakeForRun();
   const q = createTaskQueue(queueFile);
   q.recover();
   const window = { start: process.env.KINOMI_NIGHT_START || '23:00', end: process.env.KINOMI_NIGHT_END || '07:00' };
@@ -186,6 +209,7 @@ if (subcommand === 'queue-run') {
   const reportFile = path.join(path.dirname(configPath()), `handover-${new Date().toISOString().slice(0, 10)}.md`);
   fs.writeFileSync(reportFile, report);
   const summary = summarizeQueueRun(doneStates);
+  keepAwake?.stop();
   console.log(summary.line);
   console.log(`切り上げ報告: ${reportFile}`);
   if (config.webhooks.length) {
@@ -195,7 +219,10 @@ if (subcommand === 'queue-run') {
   process.exit(result.failed ? 2 : 0);
 }
 
-const state = await runTask({
+const keepAwake = startKeepAwakeForRun();
+let state;
+try {
+  state = await runTask({
   instruction: opts.instruction,
   workspace,
   llm,
@@ -208,7 +235,10 @@ const state = await runTask({
     else if (e.type === 'tool') console.log(`[${e.ok ? 'ok' : 'ng'}] ${e.name}`);
     else if (e.type === 'stagnation') console.log('[停滞検出] やり方の変更を促しました');
   },
-});
+  });
+} finally {
+  keepAwake?.stop();
+}
 rl.close();
 saveTask(state);
 console.log(`\n状態: ${state.status}`);
