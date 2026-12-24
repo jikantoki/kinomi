@@ -2,7 +2,12 @@
 // Kinomi CLI: ヘッドレス実行と動作確認用
 // 例: node src/cli.js "バグを直して" --workspace ./myrepo --model qwen3-coder --base-url http://localhost:11434/v1
 import readline from 'node:readline';
-import { loadConfig, saveTask } from './config.js';
+import path from 'node:path';
+import fs from 'node:fs';
+import { loadConfig, saveTask, configPath } from './config.js';
+import { createTaskQueue, isWithinWindow } from './queue.js';
+import { buildHandoverReport, summarizeQueueRun } from './report.js';
+import { fireWebhooks } from './webhook.js';
 import { runTask } from './agent.js';
 
 function parseArgs(argv) {
@@ -21,16 +26,33 @@ function parseArgs(argv) {
   return opts;
 }
 
-const opts = parseArgs(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const subcommand = ['queue-add', 'queue-list', 'queue-run'].includes(argv[0]) ? argv.shift() : null;
+const opts = parseArgs(argv);
 const config = loadConfig();
+const queueFile = path.join(path.dirname(configPath()), 'queue.json');
+
+if (subcommand === 'queue-add') {
+  if (!opts.instruction) { console.error('使い方: node src/cli.js queue-add "タスク内容" [--workspace DIR]'); process.exit(1); }
+  const q = createTaskQueue(queueFile);
+  const item = q.enqueue({ instruction: opts.instruction, workspace: opts.workspace || config.workspace || process.cwd() });
+  console.log(`キューに追加: ${item.id} ${item.instruction}`);
+  process.exit(0);
+}
+if (subcommand === 'queue-list') {
+  const q = createTaskQueue(queueFile);
+  for (const t of q.list()) console.log(`${t.status}\t${t.id}\t${t.instruction}`);
+  process.exit(0);
+}
 const workspace = opts.workspace || config.workspace || process.cwd();
 const llm = {
   baseUrl: opts.baseUrl || config.llm.baseUrl,
   apiKey: opts.apiKey || config.llm.apiKey,
   model: opts.model || config.llm.model,
 };
-if (!opts.instruction) {
+if (!opts.instruction && subcommand !== 'queue-run') {
   console.error('使い方: node src/cli.js "タスク内容" [--workspace DIR] [--model NAME] [--base-url URL]');
+  console.error('       node src/cli.js queue-add "タスク内容" / queue-list / queue-run [--yes]');
   process.exit(1);
 }
 if (!llm.model) {
@@ -45,6 +67,46 @@ async function requestApproval({ command, reasons }) {
     rl.question(`\n承認が必要です: ${command}\n理由: ${reasons.join(' / ')}\n許可しますか？ [y/N] `, resolve);
   });
   return /^y(es)?$/i.test(answer.trim());
+}
+
+if (subcommand === 'queue-run') {
+  const q = createTaskQueue(queueFile);
+  q.recover();
+  const window = { start: process.env.KINOMI_NIGHT_START || '23:00', end: process.env.KINOMI_NIGHT_END || '07:00' };
+  const doneStates = [];
+  const result = await q.runQueue({
+    shouldStop: () => !isWithinWindow(new Date(), window),
+    onEvent: (e) => console.log(`[${e.type}] ${e.task?.instruction || ''}`),
+    execute: async (task) => {
+      const st = await runTask({
+        instruction: task.instruction,
+        workspace: task.workspace || workspace,
+        llm,
+        maxSteps: opts.maxSteps || config.maxSteps,
+        permissionSettings: config.permissions,
+        approvalTimeoutMs: config.approvalTimeoutMs,
+        requestApproval,
+        webhooks: config.webhooks,
+        webhookPermissions: config.webhookPermissions,
+        onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
+      });
+      saveTask(st);
+      doneStates.push(st);
+      if (st.status === 'failed' || st.status === 'exhausted') throw new Error(st.result?.summary || st.status);
+      return st;
+    },
+  });
+  const report = buildHandoverReport(doneStates);
+  const reportFile = path.join(path.dirname(configPath()), `handover-${new Date().toISOString().slice(0, 10)}.md`);
+  fs.writeFileSync(reportFile, report);
+  const summary = summarizeQueueRun(doneStates);
+  console.log(summary.line);
+  console.log(`切り上げ報告: ${reportFile}`);
+  if (config.webhooks.length) {
+    await fireWebhooks(config.webhooks, 'queue.completed', { summary: summary.line },
+      { settings: config.webhookPermissions }).catch(() => {});
+  }
+  process.exit(result.failed ? 2 : 0);
 }
 
 const state = await runTask({
