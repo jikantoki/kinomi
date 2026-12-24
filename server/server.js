@@ -34,7 +34,7 @@ export function defaultOptions() {
     allowSignup: envBool('ALLOW_SIGNUP', true),
     maxBodyBytes: envInt('MAX_BODY_BYTES', 256 * 1024),
     relayRetentionDays: envInt('RELAY_RETENTION_DAYS', 7),
-    relayMaxPayloadBytes: envInt('RELAY_MAX_PAYLOAD_BYTES', 64 * 1024),
+    relayMaxPayloadBytes: envInt('RELAY_MAX_PAYLOAD_BYTES', 10 * 1024 * 1024),
     relayMaxPerAccount: envInt('RELAY_MAX_PER_ACCOUNT', 1000),
     knowhowMaxItemBytes: envInt('KNOWHOW_MAX_ITEM_BYTES', 32 * 1024),
     knowhowMaxTotalBytes: envInt('KNOWHOW_MAX_TOTAL_BYTES', 10 * 1024 * 1024),

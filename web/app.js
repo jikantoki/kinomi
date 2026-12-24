@@ -116,6 +116,10 @@ function logout() {
   $('librarySection').hidden = true;
   libItems = [];
   resetLibraryForm();
+  attachedImages = [];
+  renderImageThumbs();
+  stopScreenshotAuto();
+  if (screenshotTracker) screenshotTracker.clear();
   stopPolling();
   refreshConnStatus();
   setStatus('loginStatus', 'ログアウトしました');
@@ -158,15 +162,22 @@ async function sendTask() {
   if (!instruction) throw new Error('指示を入力してください');
   const targetDeviceId = $('targetDevice').value || undefined;
   if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const lib = await loadMediaLib();
+  const payload = lib.buildTaskPayload(instruction, attachedImages);
+  // サーバーの中継ペイロード上限（既定64KB）に当たる場合は送信前に明示する
+  const check = lib.checkRelayPayload(payload);
+  if (!check.ok) throw new Error(check.message);
   const result = await api('POST', '/api/relay', {
     toDeviceId: targetDeviceId,
     type: 'task',
     fromDeviceId: store.deviceId || undefined,
-    payload: { instruction },
+    payload,
   });
   setStatus('taskStatus', `送信しました${result?.message?.id ? ` (id: ${result.message.id})` : ''}`, 'ok');
-  log(`タスク送信: ${instruction.slice(0, 60)}`);
+  log(`タスク送信: ${instruction.slice(0, 60)}${attachedImages.length ? `（画像${attachedImages.length}枚添付）` : ''}`);
   $('instruction').value = '';
+  attachedImages = [];
+  renderImageThumbs();
 }
 
 // ---- 承認要求 ----
@@ -255,7 +266,8 @@ async function pollRelay() {
   if (result?.cursor) relayCursor = String(result.cursor);
   for (const message of messages) {
     const type = message.type || message.data?.type || '';
-    if (type === 'approval.requested' || type === 'approval' || type === 'approval-request') addApproval(message);
+    if (type === 'screenshot') handleScreenshotResponse(message);
+    else if (type === 'approval.requested' || type === 'approval' || type === 'approval-request') addApproval(message);
     else if (type === 'approval.resolved' || type === 'approval-response') {
       const id = String(message.payload?.approvalId || message.data?.approvalId || '');
       if (approvals.delete(id)) renderApprovals();
@@ -651,11 +663,165 @@ async function fillLibraryTemplate() {
   setStatus('libFormStatus', '例を入れました。内容を変えて保存してください');
 }
 
+// ---- メディア（画像添付 / リモート画面確認） ----
+// 純粋ロジックは media.js（動的importで読み込む）。
+// 注意: サーバーの中継ペイロード上限は既定64KB（RELAY_MAX_PAYLOAD_BYTES）。
+// 画像・スクリーンショットとも当たることがあるため、送信前チェックと
+// エラー表示で明示する。実用にはサーバー側の上限引き上げが必要。
+
+let mediaLib = null;
+let attachedImages = []; // [{ id, name, mimeType, size, base64, dataUrl }]
+let screenshotTracker = null;
+let screenshotAutoTimer = null;
+let screenshotTimeoutTimer = null;
+
+async function loadMediaLib() {
+  if (!mediaLib) {
+    mediaLib = await import('./media.js');
+    screenshotTracker = new mediaLib.ScreenshotTracker();
+  }
+  return mediaLib;
+}
+
+function renderImageThumbs() {
+  $('imageThumbs').innerHTML = attachedImages.map((img) => `
+    <div class="thumb">
+      <img src="${img.dataUrl}" alt="${escapeHtml(img.name)}">
+      <button data-image-remove="${escapeHtml(img.id)}" title="添付を外す">✕</button>
+      <div class="name">${escapeHtml(img.name)}</div>
+    </div>`).join('');
+  document.querySelectorAll('[data-image-remove]').forEach((btn) => {
+    btn.onclick = () => {
+      attachedImages = attachedImages.filter((img) => img.id !== btn.dataset.imageRemove);
+      renderImageThumbs();
+    };
+  });
+}
+
+async function addImageFiles(fileList) {
+  const lib = await loadMediaLib();
+  const { accepted, errors } = lib.validateImageFiles([...(fileList || [])]);
+  for (const file of accepted) {
+    const buffer = await file.arrayBuffer();
+    const base64 = lib.arrayBufferToBase64(buffer);
+    attachedImages.push({
+      id: `img-${Date.now()}-${attachedImages.length}-${Math.random().toString(36).slice(2, 8)}`,
+      name: file.name,
+      mimeType: file.type,
+      size: file.size,
+      base64,
+      dataUrl: lib.base64ToDataUrl(base64, file.type),
+    });
+  }
+  renderImageThumbs();
+  if (errors.length) {
+    setStatus('taskStatus', errors.join(' / '), 'err');
+    errors.forEach((e) => log(`画像添付エラー: ${e}`));
+  } else if (accepted.length) {
+    const total = attachedImages.reduce((sum, img) => sum + img.size, 0);
+    setStatus('taskStatus',
+      `画像${attachedImages.length}枚を添付中（合計 ${lib.formatBytes(total)}）`, 'ok');
+  }
+}
+
+async function requestScreenshot() {
+  const lib = await loadMediaLib();
+  if (!store.token) throw new Error('先にログインしてください');
+  if (!store.deviceId) {
+    throw new Error('この端末が未登録です。応答を受け取るため「この端末を登録」を先に行ってください');
+  }
+  const targetDeviceId = $('targetDevice').value || undefined;
+  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  if (screenshotTracker.pendingCount > 0) return; // 取得中は重ねて送らない
+
+  const requestId = screenshotTracker.register(targetDeviceId);
+  setStatus('screenshotStatus', '画面を取得中…');
+  $('screenshotBtn').disabled = true;
+  try {
+    await api('POST', '/api/relay', lib.buildScreenshotRequest({
+      targetDeviceId,
+      fromDeviceId: store.deviceId,
+      requestId,
+    }));
+  } catch (err) {
+    screenshotTracker.cancel(requestId);
+    $('screenshotBtn').disabled = false;
+    throw err;
+  }
+  log(`スクリーンショット要求: ${targetDeviceId} (${requestId})`);
+  // 応答は既存の5秒ポーリング（pollRelay）で受ける。30秒でタイムアウト。
+  clearTimeout(screenshotTimeoutTimer);
+  screenshotTimeoutTimer = setTimeout(() => {
+    const expired = screenshotTracker.expire();
+    if (expired.length) {
+      $('screenshotBtn').disabled = false;
+      setStatus('screenshotStatus',
+        'タイムアウト: 30秒以内に応答がありませんでした。実行デバイスが起動しているか、' +
+        'スクリーンショットPNGが中継ペイロード上限（既定64KB）に当たっていないか確認してください',
+        'err');
+      log('スクリーンショット取得タイムアウト');
+    }
+  }, lib.SCREENSHOT_TIMEOUT_MS);
+}
+
+function handleScreenshotResponse(message) {
+  if (!screenshotTracker || !mediaLib) return;
+  const hit = screenshotTracker.matchResponse(message);
+  if (!hit.matched) {
+    log('スクリーンショット応答を受信しましたが、待機中の要求と一致しませんでした');
+    return;
+  }
+  clearTimeout(screenshotTimeoutTimer);
+  $('screenshotBtn').disabled = false;
+  if (hit.error) {
+    setStatus('screenshotStatus', `取得失敗: ${hit.error}`, 'err');
+    log(`スクリーンショット取得失敗: ${hit.error}`);
+    return;
+  }
+  if (!hit.pngBase64) {
+    setStatus('screenshotStatus', '応答に画像データが含まれていません', 'err');
+    return;
+  }
+  const img = $('screenshotImg');
+  img.src = mediaLib.base64ToDataUrl(hit.pngBase64, hit.mimeType);
+  img.hidden = false;
+  const time = new Date(hit.capturedAt || Date.now()).toLocaleString('ja-JP');
+  const size = hit.width && hit.height ? `${hit.width}×${hit.height} / ` : '';
+  $('screenshotMeta').textContent = `${size}${time} 時点`;
+  setStatus('screenshotStatus', '取得しました', 'ok');
+  log('スクリーンショットを表示');
+}
+
+function stopScreenshotAuto() {
+  if (screenshotAutoTimer) clearInterval(screenshotAutoTimer);
+  screenshotAutoTimer = null;
+  const box = $('screenshotAuto');
+  if (box) box.checked = false;
+}
+
+async function setScreenshotAuto(enabled) {
+  stopScreenshotAuto();
+  if (!enabled) {
+    setStatus('screenshotStatus', '自動更新を止めました');
+    return;
+  }
+  const lib = await loadMediaLib();
+  $('screenshotAuto').checked = true;
+  await requestScreenshot();
+  screenshotAutoTimer = setInterval(() => {
+    requestScreenshot().catch((e) => {
+      setStatus('screenshotStatus', e.message, 'err');
+      log(`スクリーンショット自動更新エラー: ${e.message}`);
+    });
+  }, lib.SCREENSHOT_AUTO_INTERVAL_MS);
+  setStatus('screenshotStatus', '自動更新中（10秒ごと）', 'ok');
+}
+
 // ---- 配線 ----
 
 function guard(statusId, fn) {
-  return async () => {
-    try { await fn(); } catch (err) {
+  return async (...args) => {
+    try { await fn(...args); } catch (err) {
       setStatus(statusId, err.message, 'err');
       log(`エラー: ${err.message}`);
     }
@@ -669,6 +835,33 @@ $('logoutBtn').onclick = logout;
 $('registerBtn').onclick = guard('deviceStatus', registerThisDevice);
 $('devicesBtn').onclick = guard('deviceStatus', refreshDevices);
 $('sendTaskBtn').onclick = guard('taskStatus', sendTask);
+$('imageDropzone').onclick = () => $('imageInput').click();
+$('imageDropzone').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('imageInput').click(); }
+});
+$('imageInput').addEventListener('change', guard('taskStatus', async () => {
+  await addImageFiles($('imageInput').files);
+  $('imageInput').value = '';
+}));
+for (const eventName of ['dragenter', 'dragover']) {
+  $('imageDropzone').addEventListener(eventName, (e) => {
+    e.preventDefault();
+    $('imageDropzone').classList.add('dragover');
+  });
+}
+for (const eventName of ['dragleave', 'drop']) {
+  $('imageDropzone').addEventListener(eventName, (e) => {
+    e.preventDefault();
+    $('imageDropzone').classList.remove('dragover');
+  });
+}
+$('imageDropzone').addEventListener('drop', guard('taskStatus', async (e) => {
+  await addImageFiles(e.dataTransfer?.files);
+}));
+$('screenshotBtn').onclick = guard('screenshotStatus', requestScreenshot);
+$('screenshotAuto').addEventListener('change', guard('screenshotStatus', async () => {
+  await setScreenshotAuto($('screenshotAuto').checked);
+}));
 $('pollBtn').onclick = guard('connStatus', pollRelay);
 $('knowhowBtn').onclick = guard('knowhowStatus', refreshKnowhow);
 $('khShareBtn').onclick = guard('knowhowStatus', shareKnowhow);

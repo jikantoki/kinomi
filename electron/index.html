@@ -42,22 +42,58 @@
   .count{color:var(--amber);font-weight:700}
   .perm{display:grid;grid-template-columns:1fr 96px;gap:6px 10px;align-items:center;font-size:13px}
   .perm select{padding:4px 6px;font-size:12.5px}
+  .composer-wrap{border:1px solid transparent;border-radius:14px;padding:6px;margin:-6px}
+  .composer-wrap.dragging{border-color:var(--green);background:var(--green-l)}
+  .attach-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+  .attach-row .hint{font-size:12px;color:var(--sub)}
+  #attachments{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  #attachments:empty{display:none}
+  .thumb{position:relative;width:76px}
+  .thumb img{width:76px;height:58px;object-fit:cover;border:1px solid var(--line);border-radius:9px;display:block;background:#fff}
+  .thumb .name{font-size:10.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .thumb button{position:absolute;top:-7px;right:-7px;width:22px;height:22px;padding:0;border-radius:50%;background:var(--red);line-height:1}
+  .capture-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .capture-actions button{padding:7px 14px}
+  .capture-actions label{display:flex;align-items:center;gap:5px;margin:0}
+  .capture-actions input{width:auto}
+  #capturePreview{width:100%;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:#fff;display:none}
+  #captureMeta{font-size:12px;color:var(--sub);margin-top:5px;word-break:break-all}
 </style>
 </head>
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.10</small></div>
+    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.11</small></div>
     <div id="log"></div>
-    <div class="composer">
-      <textarea id="instruction" placeholder="指示を入力…（例: テストが落ちている原因を調べて直して）"></textarea>
-      <button id="send">実行</button>
+    <div class="composer-wrap" id="composerWrap">
+      <div id="attachments"></div>
+      <div class="attach-row">
+        <button class="ghost" id="attach" type="button">画像を添付</button>
+        <span class="hint">ドラッグ&amp;ドロップ／貼り付けも可（1枚10MBまで）</span>
+        <input id="imageFiles" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden>
+      </div>
+      <div class="composer">
+        <textarea id="instruction" placeholder="指示を入力…（例: テストが落ちている原因を調べて直して）"></textarea>
+        <button id="send">実行</button>
+      </div>
     </div>
   </div>
   <div class="side">
     <h5>実行中タスク</h5>
     <div id="current"><div class="task"><div class="m">実行中のタスクはありません</div></div></div>
     <div id="approvals"></div>
+    <h5>デスクトップキャプチャ</h5>
+    <div class="capture-actions">
+      <button class="ghost" id="captureDesktop" type="button">画面キャプチャ</button>
+      <label><input type="checkbox" id="captureAuto">実行中5秒ごと</label>
+    </div>
+    <img id="capturePreview" alt="デスクトップキャプチャ">
+    <div id="captureMeta">まだキャプチャしていません</div>
+    <label>保存済みスクリーンショット</label>
+    <div class="row">
+      <select id="screenshotList"><option value="">（なし）</option></select>
+      <button class="ghost" id="refreshScreenshots" type="button">更新</button>
+    </div>
     <h5>設定</h5>
     <label>LLM API（OpenAI互換）</label>
     <input id="baseUrl" placeholder="http://localhost:11434/v1">

@@ -48,6 +48,17 @@
   .step-row select { width:auto; flex:0 0 auto; }
   .step-row input { flex:1; min-width:0; }
   .step-row button { flex:0 0 auto; padding:8px 12px; }
+  .dropzone { border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center;
+    color:var(--muted); font-size:13px; margin-top:10px; cursor:pointer; }
+  .dropzone.dragover { border-color:var(--accent); color:var(--text); }
+  .thumbs { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+  .thumb { position:relative; width:96px; }
+  .thumb img { width:96px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block; }
+  .thumb .name { font-size:11px; color:var(--muted); margin-top:3px; word-break:break-all; }
+  .thumb button { position:absolute; top:4px; right:4px; padding:2px 8px; font-size:12px;
+    background:rgba(13,17,22,.85); }
+  .screenshot-view { margin-top:12px; }
+  .screenshot-view img { max-width:100%; border-radius:10px; border:1px solid var(--line); display:block; }
 </style>
 </head>
 <body>
@@ -88,10 +99,39 @@
     <select id="targetDevice"></select>
     <label for="instruction">指示</label>
     <textarea id="instruction" placeholder="例: shutokoのビルドを通して、失敗したら原因を報告して"></textarea>
+    <label>画像添付（1枚5MBまで、PNG / JPEG / GIF / WebP）</label>
+    <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
+      ここに画像をドロップ、またはクリックして選択
+    </div>
+    <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp"
+      multiple hidden>
+    <div id="imageThumbs" class="thumbs"></div>
+    <p class="status">注意: サーバーの中継ペイロード上限は既定64KBのため、大きな画像は
+      そのままでは送れません。サーバー側で RELAY_MAX_PAYLOAD_BYTES を引き上げてください
+      （例: 10485760 で10MB）。上限を超える場合は送信前にエラー表示します。</p>
     <div class="row">
       <button id="sendTaskBtn" class="primary">送信</button>
       <span id="taskStatus" class="status"></span>
     </div>
+  </section>
+
+  <section>
+    <h2>リモート画面確認</h2>
+    <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
+      応答が無い場合は30秒でタイムアウトします。</p>
+    <div class="row" style="margin-top:8px">
+      <button id="screenshotBtn" class="primary">実行デバイスの画面を見る</button>
+      <label class="check"><input type="checkbox" id="screenshotAuto">
+        自動更新（10秒ごと）</label>
+      <span id="screenshotStatus" class="status"></span>
+    </div>
+    <div class="screenshot-view">
+      <img id="screenshotImg" alt="実行デバイスの画面" hidden>
+      <div id="screenshotMeta" class="meta"></div>
+    </div>
+    <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
+      当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
+      引き上げてください。</p>
   </section>
 
   <section>

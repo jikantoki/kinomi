@@ -9,6 +9,10 @@ const CATEGORIES = {
 };
 let config = null;
 let running = false;
+let attachments = [];
+let captureInFlight = false;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
 
 function addMsg(text, cls) {
   const div = document.createElement('div');
@@ -74,7 +78,8 @@ async function init() {
   renderPerms();
   renderHistory();
   renderReminders();
-  addMsg('Kinomi v0.10。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。', 'sys');
+  refreshScreenshots().catch(() => {});
+  addMsg('Kinomi v0.11。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。画像添付と画面キャプチャも使えます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -82,7 +87,7 @@ $('pick').onclick = async () => {
   if (dir) $('workspace').value = dir;
 };
 
-$('save').onclick = async () => {
+async function saveConfigFromForm(showMessage = true) {
   config.llm = { baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim(), apiKey: $('apiKey').value };
   config.workspace = $('workspace').value.trim();
   document.querySelectorAll('#perms select').forEach((sel) => {
@@ -97,25 +102,201 @@ $('save').onclick = async () => {
     seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
   };
   await window.kinomi.saveConfig(config);
-  addMsg('設定を保存しました', 'sys');
+  if (showMessage) addMsg('設定を保存しました', 'sys');
+}
+$('save').onclick = () => saveConfigFromForm(true);
+
+
+function renderAttachments() {
+  const wrap = $('attachments');
+  wrap.innerHTML = '';
+  attachments.forEach((item) => {
+    const div = document.createElement('div');
+    div.className = 'thumb';
+    const img = document.createElement('img');
+    img.src = item.dataUrl;
+    img.alt = item.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = '添付を削除';
+    remove.onclick = () => {
+      attachments = attachments.filter((a) => a.id !== item.id);
+      renderAttachments();
+    };
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = item.name;
+    name.title = item.name;
+    div.append(img, remove, name);
+    wrap.appendChild(div);
+  });
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('画像を読み込めませんでした'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addImageFiles(fileList) {
+  const files = [...(fileList || [])];
+  for (const file of files) {
+    if (attachments.length >= MAX_ATTACHMENTS) {
+      addMsg(`添付画像は${MAX_ATTACHMENTS}枚までです`, 'sys');
+      break;
+    }
+    const looksImage = file.type?.startsWith('image/')
+      || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name || '');
+    if (!looksImage) {
+      addMsg(`画像ではないため添付しませんでした: ${file.name || '(名前なし)'}`, 'sys');
+      continue;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      addMsg(`10MBを超えるため添付しませんでした: ${file.name}`, 'sys');
+      continue;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      attachments.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        name: file.name || `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}.png`,
+        mime: file.type || '',
+        size: file.size,
+        dataUrl,
+      });
+    } catch (err) {
+      addMsg(`画像を読み込めませんでした: ${err.message}`, 'sys');
+    }
+  }
+  renderAttachments();
+}
+
+$('attach').onclick = () => $('imageFiles').click();
+$('imageFiles').onchange = async (event) => {
+  await addImageFiles(event.target.files);
+  event.target.value = '';
 };
+
+const composerWrap = $('composerWrap');
+for (const type of ['dragenter', 'dragover']) {
+  composerWrap.addEventListener(type, (event) => {
+    event.preventDefault();
+    composerWrap.classList.add('dragging');
+  });
+}
+composerWrap.addEventListener('dragleave', (event) => {
+  if (!composerWrap.contains(event.relatedTarget)) composerWrap.classList.remove('dragging');
+});
+composerWrap.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  composerWrap.classList.remove('dragging');
+  await addImageFiles(event.dataTransfer?.files);
+});
+document.addEventListener('paste', async (event) => {
+  const files = [...(event.clipboardData?.files || [])];
+  if (!files.length) return;
+  event.preventDefault();
+  await addImageFiles(files);
+});
+
+function showCapture(shot) {
+  if (!shot?.dataUrl) return;
+  const img = $('capturePreview');
+  img.src = shot.dataUrl;
+  img.style.display = 'block';
+  const size = shot.width && shot.height ? ` / ${shot.width}×${shot.height}` : '';
+  $('captureMeta').textContent = `${shot.relativePath || shot.name}${size} / ${new Date(shot.savedAt).toLocaleString('ja-JP')}`;
+}
+
+async function refreshScreenshots(selectName = '') {
+  const items = await window.kinomi.listScreenshots();
+  const select = $('screenshotList');
+  const current = selectName || select.value;
+  select.innerHTML = items.length
+    ? items.map((item) => `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join('')
+    : '<option value="">（なし）</option>';
+  if (items.some((item) => item.name === current)) select.value = current;
+  return items;
+}
+
+async function captureNow({ quiet = false } = {}) {
+  if (captureInFlight) return;
+  captureInFlight = true;
+  $('captureDesktop').disabled = true;
+  try {
+    await saveConfigFromForm(false);
+    const shot = await window.kinomi.captureDesktop();
+    showCapture(shot);
+    await refreshScreenshots(shot.name);
+  } catch (err) {
+    $('captureMeta').textContent = `キャプチャ失敗: ${err.message}`;
+    if (!quiet) addMsg(`画面キャプチャに失敗しました: ${err.message}`, 'sys');
+  } finally {
+    captureInFlight = false;
+    $('captureDesktop').disabled = false;
+  }
+}
+
+$('captureDesktop').onclick = () => captureNow();
+$('refreshScreenshots').onclick = async () => {
+  try {
+    await saveConfigFromForm(false);
+    await refreshScreenshots();
+  } catch (err) {
+    addMsg(`スクリーンショット一覧の取得に失敗しました: ${err.message}`, 'sys');
+  }
+};
+$('screenshotList').onchange = async (event) => {
+  if (!event.target.value) return;
+  try {
+    await saveConfigFromForm(false);
+    showCapture(await window.kinomi.readScreenshot(event.target.value));
+  } catch (err) {
+    addMsg(`スクリーンショットの表示に失敗しました: ${err.message}`, 'sys');
+  }
+};
+setInterval(() => {
+  if (running && $('captureAuto').checked) captureNow({ quiet: true });
+}, 5000);
 
 $('send').onclick = async () => {
   const instruction = $('instruction').value.trim();
-  if (!instruction || running) return;
-  await $('save').onclick();
+  if ((!instruction && attachments.length === 0) || running) return;
+  await saveConfigFromForm(false);
+  const sendingAttachments = attachments;
   running = true;
   $('send').disabled = true;
   $('instruction').value = '';
-  addMsg(instruction, 'me');
+  attachments = [];
+  renderAttachments();
+  addMsg(
+    [instruction || '添付画像を確認してください',
+      ...sendingAttachments.map((a) => `［画像: ${a.name}］`)].join('\n'),
+    'me',
+  );
   try {
-    const state = await window.kinomi.startTask(instruction);
+    const state = await window.kinomi.startTask({
+      instruction,
+      attachments: sendingAttachments.map((a) => ({
+        name: a.name,
+        mime: a.mime,
+        dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(',') + 1),
+      })),
+    });
     const lines = [`状態: ${state.status}`, state.result?.summary || ''];
     if (state.changedFiles.length) lines.push(`変更ファイル: ${state.changedFiles.join(', ')}`);
     for (const e of state.evidence) lines.push(`検証: ${e.command} → exit ${e.exitCode}`);
     for (const u of state.result?.unverified || []) lines.push(`未確認: ${u}`);
     addMsg(lines.filter(Boolean).join('\n'), 'ki');
   } catch (err) {
+    if (attachments.length === 0) {
+      attachments = sendingAttachments;
+      renderAttachments();
+    }
     addMsg(`エラー: ${err.message}`, 'ki');
   } finally {
     running = false;
@@ -127,7 +308,19 @@ $('send').onclick = async () => {
 window.kinomi.onTaskEvent((event) => {
   renderCurrent(event.state);
   if (event.type === 'phase') addMsg(`フェーズ: ${PHASE_LABEL[event.phase]} ${event.summary || ''}`, 'sys');
-  if (event.type === 'tool') addMsg(`${event.ok ? '✓' : '✗'} ${event.name}`, 'sys');
+  if (event.type === 'tool') {
+    addMsg(`${event.ok ? '✓' : '✗'} ${event.name}`, 'sys');
+    if (event.ok && event.name === 'gui_screenshot') {
+      refreshScreenshots()
+        .then(async (items) => {
+          if (items[0]) {
+            $('screenshotList').value = items[0].name;
+            showCapture(await window.kinomi.readScreenshot(items[0].name));
+          }
+        })
+        .catch(() => {});
+    }
+  }
   if (event.type === 'stagnation') addMsg('停滞を検出。やり方の変更を促しました', 'sys');
 });
 
