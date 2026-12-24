@@ -34,6 +34,7 @@ function maybeRingAlarm(reason) {
 }
 
 let relayCursor = '';
+let currentUser = null; // ログイン中ユーザー（role判定用）
 let pollTimer = null;
 const approvals = new Map(); // id -> { el, expiresAt, timer }
 
@@ -96,8 +97,10 @@ async function login() {
   const token = result?.token || result?.accessToken;
   if (!token) throw new Error('サーバーからトークンが返りませんでした');
   store.token = token;
+  currentUser = result?.user || null;
   $('password').value = '';
   refreshConnStatus();
+  await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   setStatus('loginStatus', 'ログインしました', 'ok');
   log('ログイン成功');
   startPolling();
@@ -107,6 +110,8 @@ async function login() {
 
 function logout() {
   store.token = '';
+  currentUser = null;
+  $('adminSection').hidden = true;
   stopPolling();
   refreshConnStatus();
   setStatus('loginStatus', 'ログアウトしました');
@@ -300,6 +305,156 @@ async function shareKnowhow() {
   await refreshKnowhow();
 }
 
+// ---- サーバー設定（管理者） ----
+// admin ロールのときだけセクションを表示する。normal には存在自体を見せない。
+// 純粋ロジックは admin.js（動的importで読み込む）。
+
+let adminLib = null;
+async function loadAdminLib() {
+  if (!adminLib) adminLib = await import('./admin.js');
+  return adminLib;
+}
+
+async function refreshAdminSection() {
+  const lib = await loadAdminLib();
+  if (!currentUser && store.token) {
+    const me = await api('GET', '/api/me');
+    currentUser = me?.user || null;
+  }
+  const show = lib.canShowAdmin(currentUser);
+  $('adminSection').hidden = !show;
+  if (!show) return;
+  renderWizard();
+  await loadAdminSettings();
+  await loadAdminUsers().catch((e) => setStatus('adminUsersStatus', e.message, 'err'));
+}
+
+async function loadAdminSettings() {
+  const lib = await loadAdminLib();
+  const result = await api('GET', '/api/admin/settings');
+  const form = lib.settingsToForm(result?.settings || result || {});
+  $('adminAllowSignup').checked = form.allowSignup;
+  $('adminKnowhowMaxItem').value = form.knowhowMaxItemBytes;
+  $('adminKnowhowMaxTotal').value = form.knowhowMaxTotalBytes;
+  $('adminRelayRetention').value = form.relayRetentionDays;
+  $('adminRelayMax').value = form.relayMaxPerAccount;
+  $('adminGoogleClientId').value = form.googleClientId;
+  $('adminGoogleClientSecret').value = '';
+  $('adminGoogleClientSecret').placeholder = form.hasGoogleClientSecret
+    ? '保存済み（変更する場合のみ入力）' : '未保存';
+  setStatus('adminGoogleSecretState',
+    form.hasGoogleClientSecret ? 'クライアントシークレットは保存済みです（再表示しません）' : 'クライアントシークレットは未保存です',
+    form.hasGoogleClientSecret ? 'ok' : '');
+}
+
+function readAdminForm() {
+  return {
+    allowSignup: $('adminAllowSignup').checked,
+    knowhowMaxItemBytes: $('adminKnowhowMaxItem').value,
+    knowhowMaxTotalBytes: $('adminKnowhowMaxTotal').value,
+    relayRetentionDays: $('adminRelayRetention').value,
+    relayMaxPerAccount: $('adminRelayMax').value,
+    googleClientId: $('adminGoogleClientId').value,
+    googleClientSecret: $('adminGoogleClientSecret').value,
+  };
+}
+
+async function saveAdminSettings() {
+  const lib = await loadAdminLib();
+  const payload = lib.formToSettingsPayload(readAdminForm());
+  await api('PUT', '/api/admin/settings', payload);
+  setStatus('adminSettingsStatus', '保存しました', 'ok');
+  log('サーバー設定を保存');
+  await loadAdminSettings();
+}
+
+async function saveGoogleSettings() {
+  const lib = await loadAdminLib();
+  const form = readAdminForm();
+  if (!form.googleClientId.trim()) throw new Error('クライアントIDを入力してください');
+  const payload = lib.formToSettingsPayload(form);
+  await api('PUT', '/api/admin/settings', payload);
+  $('adminGoogleClientSecret').value = '';
+  markWizardDone('save');
+  setStatus('adminGoogleStatus', '保存しました', 'ok');
+  log('Google連携設定を保存');
+  await loadAdminSettings();
+}
+
+// ウィザード
+function wizardDoneIds() {
+  try { return JSON.parse(localStorage.getItem('kinomi.googleWizardDone') || '[]'); }
+  catch { return []; }
+}
+function markWizardDone(id) {
+  const done = new Set(wizardDoneIds());
+  done.add(id);
+  localStorage.setItem('kinomi.googleWizardDone', JSON.stringify([...done]));
+  renderWizard();
+}
+
+async function renderWizard() {
+  const lib = await loadAdminLib();
+  const done = new Set(wizardDoneIds());
+  const progress = lib.wizardProgress([...done]);
+  $('wizardProgressBar').style.width = `${progress.percent}%`;
+  $('wizardProgressText').textContent = progress.complete
+    ? '完了' : `${progress.done} / ${progress.total} ステップ`;
+  $('wizardSteps').innerHTML = lib.GOOGLE_SETUP_STEPS.map((step, i) => `
+    <div class="wizard-step ${done.has(step.id) ? 'done' : ''}">
+      <div class="step-head">
+        <span>${done.has(step.id) ? '✅' : `${i + 1}.`}</span>
+        <span>${escapeHtml(step.title)}</span>
+      </div>
+      <p>${escapeHtml(step.body)}</p>
+      <div class="row">
+        ${step.links.map((l) => `<a class="btn" href="${escapeHtml(l.url)}" target="_blank" rel="noopener">${escapeHtml(l.label)}</a>`).join('')}
+        <label class="check"><input type="checkbox" data-wizard-done="${escapeHtml(step.id)}"
+          ${done.has(step.id) ? 'checked' : ''}> 完了</label>
+      </div>
+    </div>`).join('');
+  document.querySelectorAll('[data-wizard-done]').forEach((box) => {
+    box.onchange = () => {
+      const set = new Set(wizardDoneIds());
+      if (box.checked) set.add(box.dataset.wizardDone); else set.delete(box.dataset.wizardDone);
+      localStorage.setItem('kinomi.googleWizardDone', JSON.stringify([...set]));
+      renderWizard();
+    };
+  });
+}
+
+async function loadAdminUsers() {
+  const lib = await loadAdminLib();
+  const result = await api('GET', '/api/admin/users');
+  const users = lib.sortUsers(result?.users || []);
+  $('adminUserList').innerHTML = users.length
+    ? users.map((u) => `<li class="card">
+        <div class="title">${escapeHtml(u.username)}</div>
+        <div class="meta">${escapeHtml(lib.roleLabel(u.role))}${u.createdAt ? ` / 作成: ${escapeHtml(new Date(u.createdAt).toLocaleString('ja-JP'))}` : ''}</div>
+        <div class="row">
+          <select data-role-for="${escapeHtml(u.id)}" style="width:auto">
+            <option value="normal" ${u.role === 'normal' ? 'selected' : ''}>通常 (normal)</option>
+            <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>管理者 (admin)</option>
+          </select>
+          <button data-role-apply="${escapeHtml(u.id)}">ロールを変更</button>
+        </div>
+      </li>`).join('')
+    : '<li class="empty">ユーザーがいません</li>';
+  document.querySelectorAll('[data-role-apply]').forEach((btn) => {
+    btn.onclick = guard('adminUsersStatus', async () => {
+      const id = btn.dataset.roleApply;
+      const select = document.querySelector(`[data-role-for="${CSS.escape(id)}"]`);
+      await api('PUT', `/api/admin/users/${encodeURIComponent(id)}/role`, { role: select.value });
+      setStatus('adminUsersStatus', 'ロールを変更しました', 'ok');
+      log(`ユーザーロール変更: ${id} -> ${select.value}`);
+      await loadAdminUsers();
+      // 自分のロールが変わった場合は表示も更新する
+      const me = await api('GET', '/api/me').catch(() => null);
+      if (me?.user) { currentUser = me.user; await refreshAdminSection(); }
+    });
+  });
+}
+
 // ---- 配線 ----
 
 function guard(statusId, fn) {
@@ -329,10 +484,16 @@ $('alarmStopBtn').onclick = async () => {
   setStatus('alarmStatus', '止めました');
 };
 
+$('adminSaveBtn').onclick = guard('adminSettingsStatus', saveAdminSettings);
+$('adminReloadBtn').onclick = guard('adminSettingsStatus', loadAdminSettings);
+$('adminGoogleSaveBtn').onclick = guard('adminGoogleStatus', saveGoogleSettings);
+$('adminUsersBtn').onclick = guard('adminUsersStatus', loadAdminUsers);
+
 refreshConnStatus();
 renderApprovals();
 if (store.token) {
   startPolling();
+  refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
 }

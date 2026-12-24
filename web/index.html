@@ -34,6 +34,13 @@
   .empty { color:var(--muted); font-size:13px; }
   label.check { display:flex; align-items:center; gap:8px; color:var(--text); font-size:14px; }
   label.check input { width:auto; }
+  .wizard-step { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
+  .wizard-step.done { border-color:var(--accent); }
+  .wizard-step .step-head { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .wizard-step p { color:var(--muted); font-size:13px; margin:8px 0 0; line-height:1.6; }
+  .progress { height:8px; border-radius:4px; background:#0d1116; border:1px solid var(--line); overflow:hidden; }
+  .progress > div { height:100%; background:var(--accent); transition:width .3s; }
+  a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); text-decoration:none; font-size:14px; }
   pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
 </style>
 </head>
@@ -119,6 +126,53 @@
     </div>
     <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
       ブラウザでは端末の音量やマナーモードは上書きできません。</p>
+  </section>
+
+  <section id="adminSection" hidden>
+    <h2>サーバー設定（管理者）</h2>
+
+    <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
+    <label class="check"><input type="checkbox" id="adminAllowSignup">
+      新規登録を許可する</label>
+    <label for="adminKnowhowMaxItem">ノウハウ1件の上限（バイト）</label>
+    <input id="adminKnowhowMaxItem" type="number" min="1" inputmode="numeric">
+    <label for="adminKnowhowMaxTotal">ノウハウ合計の上限（バイト）</label>
+    <input id="adminKnowhowMaxTotal" type="number" min="1" inputmode="numeric">
+    <label for="adminRelayRetention">リレー保持日数</label>
+    <input id="adminRelayRetention" type="number" min="1" inputmode="numeric">
+    <label for="adminRelayMax">リレー1アカウントあたり上限（件）</label>
+    <input id="adminRelayMax" type="number" min="1" inputmode="numeric">
+    <div class="row">
+      <button id="adminSaveBtn" class="primary">設定を保存</button>
+      <button id="adminReloadBtn">再読み込み</button>
+      <span id="adminSettingsStatus" class="status"></span>
+    </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">Google連携セットアップ</h3>
+    <p class="status">Gmail / カレンダーの定期確認に使う、Google Cloud側の手続きです。
+      一度だけ行えば、あとは自動で更新されます。課金は発生しません。</p>
+    <div class="row" style="margin-top:8px">
+      <div class="progress" style="flex:1"><div id="wizardProgressBar" style="width:0%"></div></div>
+      <span id="wizardProgressText" class="status"></span>
+    </div>
+    <div id="wizardSteps" style="display:grid;gap:8px;margin-top:12px"></div>
+    <label for="adminGoogleClientId">クライアントID</label>
+    <input id="adminGoogleClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+    <label for="adminGoogleClientSecret">クライアントシークレット</label>
+    <input id="adminGoogleClientSecret" type="password" autocomplete="off"
+      placeholder="未保存">
+    <p class="status" id="adminGoogleSecretState"></p>
+    <div class="row">
+      <button id="adminGoogleSaveBtn" class="primary">Google連携を保存</button>
+      <span id="adminGoogleStatus" class="status"></span>
+    </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
+    <div class="row" style="margin-top:0">
+      <button id="adminUsersBtn">一覧を更新</button>
+      <span id="adminUsersStatus" class="status"></span>
+    </div>
+    <ul id="adminUserList" class="plain" style="margin-top:12px"></ul>
   </section>
 
   <section>

@@ -41,6 +41,8 @@ PORT=8787 DATA_DIR=./data node server.js
 | `KNOWHOW_MAX_ITEM_BYTES` | `32768` | ノウハウ1件の上限 |
 | `KNOWHOW_MAX_TOTAL_BYTES` | `10485760` | ノウハウ合計上限 |
 | `SESSION_TTL_DAYS` | `30` | ログインセッション期限 |
+| `ADMIN_USERNAME` | （なし） | このユーザー名の登録/既存ユーザーをadminにする |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | （なし） | Google連携用。admin設定画面からも登録可（そちらが優先） |
 
 ## API
 
@@ -65,6 +67,18 @@ PORT=8787 DATA_DIR=./data node server.js
 | GET | `/api/knowhow?tag=&q=` | ノウハウ一覧・検索 |
 | DELETE | `/api/knowhow/:id` | ノウハウ削除 |
 | GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBファイルサイズ） |
+| GET | `/api/admin/settings` | サーバー設定取得（admin専用。Googleシークレットは `hasGoogleClientSecret` のみ） |
+| PUT | `/api/admin/settings` | サーバー設定変更（admin専用、環境変数より優先） |
+| GET | `/api/admin/users` | ユーザー一覧（admin専用、role付き） |
+| PUT | `/api/admin/users/:id/role` | ロール変更 `{role: "admin"\|"normal"}`（最後のadminの降格は409） |
+
+ユーザーロールは `admin` / `normal` の2種。**最初の登録ユーザーが自動でadmin**になる。
+`ADMIN_USERNAME` を指定すると、そのユーザー名もadminになる。
+サーバー設定（`allowSignup`、ノウハウ上限、中継保持日数・件数上限、
+GoogleクライアントID/シークレット）は `db.json` の `settings` に保存され、
+環境変数より優先される。`googleClientSecret` はPUTで空文字なら変更なし、
+`null` で削除。設定変更は再起動なしで即時反映される
+（`allowSignup=false` にすればその場で新規登録が403になる）。
 
 中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
 （承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、
@@ -76,7 +90,7 @@ PORT=8787 DATA_DIR=./data node server.js
   `127.0.0.1:8787` にだけ bind している。外部からは HTTPS の
   リバースプロキシ（Caddy / nginx 等）か Cloudflare Tunnel 経由で出すこと。
   平文HTTPのまま公開するとトークンが盗聴される。
-- アカウント作成後は `ALLOW_SIGNUP=false` にする。
+- アカウント作成後は `ALLOW_SIGNUP=false` にするか、admin設定画面で新規登録を止める。最初の登録ユーザーがadminになるので、公開直後に他人に先を越されないよう注意。
 - デバイストークンは登録時にしか表示されない。漏れたらデバイスを削除して
   再登録する（失効は即時）。
 - 大きなデータ（スクショ・差分・ログ全文）は中継にもノウハウにも入れない。

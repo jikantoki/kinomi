@@ -39,13 +39,16 @@ export function defaultOptions() {
     knowhowMaxItemBytes: envInt('KNOWHOW_MAX_ITEM_BYTES', 32 * 1024),
     knowhowMaxTotalBytes: envInt('KNOWHOW_MAX_TOTAL_BYTES', 10 * 1024 * 1024),
     sessionTtlDays: envInt('SESSION_TTL_DAYS', 30),
+    adminUsername: process.env.ADMIN_USERNAME || '',
+    googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   };
 }
 
 // ---------- ストア ----------
 
 function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [] };
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], settings: {} };
 }
 
 class Store {
@@ -123,7 +126,7 @@ function sendJson(res, status, obj) {
     'content-length': Buffer.byteLength(body),
     'access-control-allow-origin': '*',
     'access-control-allow-headers': 'authorization, content-type',
-    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
   });
   res.end(body);
 }
@@ -155,7 +158,7 @@ function readJsonBody(req, maxBodyBytes) {
 }
 
 function publicUser(user) {
-  return { id: user.id, username: user.username, createdAt: user.createdAt };
+  return { id: user.id, username: user.username, role: user.role || 'normal', createdAt: user.createdAt };
 }
 
 function publicDevice(device) {
@@ -186,6 +189,44 @@ export function createServer(options = {}) {
   const opts = { ...defaultOptions(), ...options };
   const store = new Store(opts.dataDir);
   const db = store.db;
+  db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
+
+  // ロール移行: 既存ユーザーにroleが無ければ補う。
+  // ADMIN_USERNAME指定ユーザーはadmin。adminが誰もいなければ最初のユーザーをadminに。
+  {
+    let changed = false;
+    for (const u of db.users) {
+      if (!['admin', 'normal'].includes(u.role)) { u.role = 'normal'; changed = true; }
+      if (opts.adminUsername && u.username === opts.adminUsername && u.role !== 'admin') {
+        u.role = 'admin'; changed = true;
+      }
+    }
+    if (db.users.length && !db.users.some((u) => u.role === 'admin')) {
+      db.users[0].role = 'admin'; changed = true;
+    }
+    if (changed) store.save();
+  }
+
+  // サーバー設定: db.settings が環境変数 (opts) より優先
+  const SETTING_KEYS = [
+    'allowSignup', 'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
+    'relayRetentionDays', 'relayMaxPerAccount', 'googleClientId', 'googleClientSecret',
+  ];
+  function setting(key) {
+    return key in db.settings ? db.settings[key] : opts[key];
+  }
+  function publicSettings() {
+    return {
+      allowSignup: Boolean(setting('allowSignup')),
+      knowhowMaxItemBytes: setting('knowhowMaxItemBytes'),
+      knowhowMaxTotalBytes: setting('knowhowMaxTotalBytes'),
+      relayRetentionDays: setting('relayRetentionDays'),
+      relayMaxPerAccount: setting('relayMaxPerAccount'),
+      googleClientId: setting('googleClientId') || '',
+      // シークレット自体は返さない
+      hasGoogleClientSecret: Boolean(setting('googleClientSecret')),
+    };
+  }
 
   function pruneRelay(now = Date.now()) {
     const before = db.relay.length;
@@ -243,6 +284,13 @@ export function createServer(options = {}) {
     }
   }
 
+  function requireAdmin(auth) {
+    requireSession(auth);
+    if ((auth.user.role || 'normal') !== 'admin') {
+      throw new HttpError(403, 'admin_required', 'この操作にはadmin権限が必要です');
+    }
+  }
+
   function enqueueRelay(userId, { fromDeviceId = null, toDeviceId, type, payload }) {
     const now = Date.now();
     const msg = {
@@ -253,16 +301,16 @@ export function createServer(options = {}) {
       type,
       payload: payload ?? null,
       createdAt: now,
-      expiresAt: now + opts.relayRetentionDays * DAY_MS,
+      expiresAt: now + setting('relayRetentionDays') * DAY_MS,
       readAt: null,
     };
     db.relay.push(msg);
     // アカウント単位の上限を超えたら古いものから落とす
     const mine = db.relay.filter((m) => m.userId === userId);
-    if (mine.length > opts.relayMaxPerAccount) {
+    if (mine.length > setting('relayMaxPerAccount')) {
       const drop = new Set(
         mine.sort((a, b) => a.createdAt - b.createdAt)
-          .slice(0, mine.length - opts.relayMaxPerAccount)
+          .slice(0, mine.length - setting('relayMaxPerAccount'))
           .map((m) => m.id),
       );
       db.relay = db.relay.filter((m) => !drop.has(m.id));
@@ -287,7 +335,7 @@ export function createServer(options = {}) {
       res.writeHead(204, {
         'access-control-allow-origin': '*',
         'access-control-allow-headers': 'authorization, content-type',
-        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
       });
       return res.end();
     }
@@ -301,7 +349,7 @@ export function createServer(options = {}) {
 
     // --- 認証 ---
     if (method === 'POST' && pathname === '/api/signup') {
-      if (!opts.allowSignup) {
+      if (!setting('allowSignup')) {
         throw new HttpError(403, 'signup_disabled', '新規登録は無効化されています (ALLOW_SIGNUP)');
       }
       const body = await readJsonBody(req, opts.maxBodyBytes);
@@ -316,6 +364,9 @@ export function createServer(options = {}) {
         id: newId(),
         username,
         passwordHash: await hashPassword(password),
+        // 最初の登録ユーザーは自動でadmin。ADMIN_USERNAME指定もadmin
+        role: (db.users.length === 0 || (opts.adminUsername && username === opts.adminUsername))
+          ? 'admin' : 'normal',
         createdAt: Date.now(),
       };
       db.users.push(user);
@@ -475,9 +526,9 @@ export function createServer(options = {}) {
       if (!title) throw new HttpError(400, 'invalid', 'title が必要です');
       const size = Buffer.byteLength(title) + Buffer.byteLength(text)
         + Buffer.byteLength(JSON.stringify(tags));
-      if (size > opts.knowhowMaxItemBytes) {
+      if (size > setting('knowhowMaxItemBytes')) {
         throw new HttpError(413, 'knowhow_too_large',
-          `ノウハウ1件の上限 (${opts.knowhowMaxItemBytes} bytes) を超えています。蒸留した要点だけを共有してください`);
+          `ノウハウ1件の上限 (${setting('knowhowMaxItemBytes')} bytes) を超えています。蒸留した要点だけを共有してください`);
       }
       const hash = contentHash(`${title}\n${text}\n${tags.join(',')}`);
       const existing = db.knowhow.find((k) => k.userId === auth.user.id && k.hash === hash);
@@ -487,9 +538,9 @@ export function createServer(options = {}) {
       const total = db.knowhow
         .filter((k) => k.userId === auth.user.id)
         .reduce((sum, k) => sum + k.size, 0);
-      if (total + size > opts.knowhowMaxTotalBytes) {
+      if (total + size > setting('knowhowMaxTotalBytes')) {
         throw new HttpError(413, 'knowhow_quota_exceeded',
-          `アカウントのノウハウ合計上限 (${opts.knowhowMaxTotalBytes} bytes) を超えます。古いものを削除してください`);
+          `アカウントのノウハウ合計上限 (${setting('knowhowMaxTotalBytes')} bytes) を超えます。古いものを削除してください`);
       }
       const now = Date.now();
       const item = {
@@ -534,6 +585,77 @@ export function createServer(options = {}) {
       return sendJson(res, 200, { ok: true, deleted: id });
     }
 
+    // --- admin専用: サーバー設定・ユーザー管理 ---
+    if (method === 'GET' && pathname === '/api/admin/settings') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      return sendJson(res, 200, { settings: publicSettings() });
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/settings') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const numericKeys = [
+        'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
+        'relayRetentionDays', 'relayMaxPerAccount',
+      ];
+      for (const [key, value] of Object.entries(body)) {
+        if (!SETTING_KEYS.includes(key)) continue; // 未知のキーは無視
+        if (key === 'allowSignup') {
+          if (typeof value !== 'boolean') {
+            throw new HttpError(400, 'invalid', 'allowSignup は真偽値で指定してください');
+          }
+          db.settings.allowSignup = value;
+        } else if (numericKeys.includes(key)) {
+          if (!Number.isInteger(value) || value < 1) {
+            throw new HttpError(400, 'invalid', `${key} は1以上の整数で指定してください`);
+          }
+          db.settings[key] = value;
+        } else if (key === 'googleClientId') {
+          if (value === null) db.settings.googleClientId = '';
+          else if (typeof value === 'string') db.settings.googleClientId = value.trim();
+          else throw new HttpError(400, 'invalid', 'googleClientId は文字列で指定してください');
+        } else if (key === 'googleClientSecret') {
+          // 空文字は「変更なし」、nullで削除
+          if (value === null) db.settings.googleClientSecret = '';
+          else if (typeof value === 'string') {
+            if (value !== '') db.settings.googleClientSecret = value;
+          } else {
+            throw new HttpError(400, 'invalid', 'googleClientSecret は文字列で指定してください');
+          }
+        }
+      }
+      store.save();
+      return sendJson(res, 200, { settings: publicSettings() });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/users') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      return sendJson(res, 200, { users: db.users.map(publicUser) });
+    }
+
+    const adminUserRole = /^\/api\/admin\/users\/([^/]+)\/role$/.exec(pathname);
+    if (method === 'PUT' && adminUserRole) {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const role = String(body.role ?? '');
+      if (!['admin', 'normal'].includes(role)) {
+        throw new HttpError(400, 'invalid', 'role は admin か normal です');
+      }
+      const target = db.users.find((u) => u.id === decodeURIComponent(adminUserRole[1]));
+      if (!target) throw new HttpError(404, 'not_found', 'ユーザーが見つかりません');
+      if (target.role === 'admin' && role === 'normal'
+        && db.users.filter((u) => u.role === 'admin').length <= 1) {
+        throw new HttpError(409, 'last_admin', '最後のadminをnormalにはできません');
+      }
+      target.role = role;
+      store.save();
+      return sendJson(res, 200, { user: publicUser(target) });
+    }
+
     // --- 使用量 ---
     if (method === 'GET' && pathname === '/api/usage') {
       const auth = authenticate(req);
@@ -547,14 +669,14 @@ export function createServer(options = {}) {
             count: mine(db.relay).length,
             unread: mine(db.relay).filter((m) => !m.readAt).length,
             bytes: bytes(mine(db.relay)),
-            retentionDays: opts.relayRetentionDays,
-            maxPerAccount: opts.relayMaxPerAccount,
+            retentionDays: setting('relayRetentionDays'),
+            maxPerAccount: setting('relayMaxPerAccount'),
           },
           knowhow: {
             count: knowhow.length,
             bytes: knowhow.reduce((sum, k) => sum + k.size, 0),
-            maxItemBytes: opts.knowhowMaxItemBytes,
-            maxTotalBytes: opts.knowhowMaxTotalBytes,
+            maxItemBytes: setting('knowhowMaxItemBytes'),
+            maxTotalBytes: setting('knowhowMaxTotalBytes'),
           },
           databaseFileBytes: store.fileSize(),
         },
