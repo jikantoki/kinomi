@@ -1,0 +1,306 @@
+// Kinomi Remote: ブラウザ/Android(Capacitor)共通の操作クライアント。
+// 外部依存なし。サーバーAPIの契約は src/remote.js と同じ。
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get serverUrl() { return localStorage.getItem('kinomi.serverUrl') || ''; },
+  set serverUrl(v) { localStorage.setItem('kinomi.serverUrl', v); },
+  get token() { return localStorage.getItem('kinomi.token') || ''; },
+  set token(v) { v ? localStorage.setItem('kinomi.token', v) : localStorage.removeItem('kinomi.token'); },
+  get deviceId() { return localStorage.getItem('kinomi.deviceId') || ''; },
+  set deviceId(v) { v ? localStorage.setItem('kinomi.deviceId', v) : localStorage.removeItem('kinomi.deviceId'); },
+};
+
+let relayCursor = '';
+let pollTimer = null;
+const approvals = new Map(); // id -> { el, expiresAt, timer }
+
+function log(message) {
+  const el = $('log');
+  const time = new Date().toLocaleTimeString('ja-JP');
+  el.textContent = `[${time}] ${message}\n` + el.textContent;
+}
+
+function setStatus(id, message, kind = '') {
+  const el = $(id);
+  el.textContent = message;
+  el.className = `status ${kind}`.trim();
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function baseUrl() {
+  return $('serverUrl').value.trim().replace(/\/+$/, '');
+}
+
+async function api(method, path, body) {
+  const root = baseUrl();
+  if (!root) throw new Error('サーバーURLを入力してください');
+  const headers = { Accept: 'application/json' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (store.token) headers.Authorization = `Bearer ${store.token}`;
+  const response = await fetch(`${root}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let payload = null;
+  if (text) { try { payload = JSON.parse(text); } catch { payload = text; } }
+  if (!response.ok) {
+    const detail = (payload && typeof payload === 'object' && (payload.error || payload.message))
+      || (typeof payload === 'string' ? payload : '') || response.statusText;
+    throw new Error(`${response.status}: ${detail}`);
+  }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)
+      && 'data' in payload && Object.keys(payload).length <= 3) return payload.data;
+  return payload;
+}
+
+function refreshConnStatus() {
+  setStatus('connStatus', store.token ? 'ログイン中' : '未ログイン', store.token ? 'ok' : '');
+}
+
+async function login() {
+  store.serverUrl = baseUrl();
+  const result = await api('POST', '/api/login', {
+    username: $('username').value.trim(),
+    password: $('password').value,
+  });
+  const token = result?.token || result?.accessToken;
+  if (!token) throw new Error('サーバーからトークンが返りませんでした');
+  store.token = token;
+  $('password').value = '';
+  refreshConnStatus();
+  setStatus('loginStatus', 'ログインしました', 'ok');
+  log('ログイン成功');
+  startPolling();
+  await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
+  await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+}
+
+function logout() {
+  store.token = '';
+  stopPolling();
+  refreshConnStatus();
+  setStatus('loginStatus', 'ログアウトしました');
+  log('ログアウト');
+}
+
+async function registerThisDevice() {
+  const platform = /Android/i.test(navigator.userAgent) ? 'android' : 'browser';
+  const result = await api('POST', '/api/devices', {
+    name: platform === 'android' ? 'Android (Kinomi Remote)' : 'Browser (Kinomi Remote)',
+    platform,
+    role: 'operator',
+  });
+  const id = result?.device?.id || result?.id || result?.deviceId;
+  if (id) store.deviceId = String(id);
+  setStatus('deviceStatus', `登録しました${id ? ` (id: ${id})` : ''}`, 'ok');
+  log(`端末登録: ${id || '(idなし)'}`);
+  await refreshDevices();
+}
+
+async function refreshDevices() {
+  const devices = await api('GET', '/api/devices');
+  const list = Array.isArray(devices) ? devices : (devices?.devices || []);
+  $('deviceList').innerHTML = list.length
+    ? list.map((d) => `<li class="card">
+        <div class="title">${escapeHtml(d.name || d.id)}</div>
+        <div class="meta">${escapeHtml([d.platform, d.role, d.online ? 'オンライン' : 'オフライン'].filter(Boolean).join(' / '))}</div>
+        <div class="meta">id: ${escapeHtml(d.id)}</div>
+      </li>`).join('')
+    : '<li class="empty">デバイスがありません</li>';
+  const executors = list.filter((d) => d.role === 'execution');
+  const options = (executors.length ? executors : list);
+  $('targetDevice').innerHTML = options.length
+    ? options.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name || d.id)}${d.online ? '' : '（オフライン）'}</option>`).join('')
+    : '<option value="">（デバイスなし）</option>';
+}
+
+async function sendTask() {
+  const instruction = $('instruction').value.trim();
+  if (!instruction) throw new Error('指示を入力してください');
+  const targetDeviceId = $('targetDevice').value || undefined;
+  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const result = await api('POST', '/api/relay', {
+    toDeviceId: targetDeviceId,
+    type: 'task',
+    fromDeviceId: store.deviceId || undefined,
+    payload: { instruction },
+  });
+  setStatus('taskStatus', `送信しました${result?.message?.id ? ` (id: ${result.message.id})` : ''}`, 'ok');
+  log(`タスク送信: ${instruction.slice(0, 60)}`);
+  $('instruction').value = '';
+}
+
+// ---- 承認要求 ----
+
+function renderApprovals() {
+  const list = $('approvalList');
+  if (!approvals.size) {
+    list.innerHTML = '<li class="empty">承認待ちはありません</li>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const [id, item] of approvals) {
+    const li = document.createElement('li');
+    li.className = 'card approval';
+    li.innerHTML = `
+      <div class="title">${escapeHtml(item.title || '承認要求')}</div>
+      <div>${escapeHtml(item.body || '')}</div>
+      <div class="meta">id: ${escapeHtml(id)} / 残り <span class="countdown" data-countdown="${escapeHtml(id)}">--:--</span> で自動拒否</div>
+      <div class="row">
+        <button class="primary" data-approve="${escapeHtml(id)}">許可</button>
+        <button class="danger" data-deny="${escapeHtml(id)}">拒否</button>
+      </div>`;
+    list.appendChild(li);
+  }
+  list.querySelectorAll('[data-approve]').forEach((b) => {
+    b.onclick = () => respondApproval(b.dataset.approve, 'allow');
+  });
+  list.querySelectorAll('[data-deny]').forEach((b) => {
+    b.onclick = () => respondApproval(b.dataset.deny, 'deny');
+  });
+  tickCountdowns();
+}
+
+function tickCountdowns() {
+  const now = Date.now();
+  for (const [id, item] of approvals) {
+    const el = document.querySelector(`[data-countdown="${CSS.escape(id)}"]`);
+    if (!el) continue;
+    const remain = Math.max(0, item.expiresAt - now);
+    const mm = String(Math.floor(remain / 60000)).padStart(2, '0');
+    const ss = String(Math.floor((remain % 60000) / 1000)).padStart(2, '0');
+    el.textContent = `${mm}:${ss}`;
+  }
+}
+setInterval(tickCountdowns, 1000);
+
+function addApproval(message) {
+  const data = message.payload || message.data || message;
+  const id = String(data.approvalId || data.id || message.id || '');
+  if (!id || approvals.has(id)) return;
+  const created = Date.parse(data.createdAt || message.createdAt || '') || Date.now();
+  const expiresAt = Date.parse(data.expiresAt || '') || (created + 5 * 60 * 1000);
+  approvals.set(id, {
+    title: data.title || message.title,
+    body: data.body || data.summary || message.body || '',
+    expiresAt,
+  });
+  log(`承認要求を受信: ${id}`);
+  renderApprovals();
+}
+
+async function respondApproval(id, decision) {
+  try {
+    await api('POST', '/api/notify', {
+      type: 'approval-response',
+      payload: { approvalId: id, decision, deviceId: store.deviceId || undefined },
+    });
+    approvals.delete(id);
+    renderApprovals();
+    log(`承認要求 ${id} に ${decision === 'allow' ? '許可' : '拒否'} で回答`);
+  } catch (err) {
+    // 他端末が先に回答済み（first-response-wins）でも、表示は消してよい。
+    approvals.delete(id);
+    renderApprovals();
+    log(`承認回答に失敗（回答済みの可能性）: ${err.message}`);
+  }
+}
+
+async function pollRelay() {
+  if (!store.token) return;
+  if (!store.deviceId) return;
+  const params = new URLSearchParams({ deviceId: store.deviceId, markRead: 'true' });
+  const result = await api('GET', `/api/relay?${params.toString()}`);
+  const messages = Array.isArray(result) ? result : (result?.messages || []);
+  if (result?.cursor) relayCursor = String(result.cursor);
+  for (const message of messages) {
+    const type = message.type || message.data?.type || '';
+    if (type === 'approval.requested' || type === 'approval' || type === 'approval-request') addApproval(message);
+    else if (type === 'approval.resolved' || type === 'approval-response') {
+      const id = String(message.payload?.approvalId || message.data?.approvalId || '');
+      if (approvals.delete(id)) renderApprovals();
+    } else {
+      log(`通知: ${message.title || type || JSON.stringify(message).slice(0, 80)}`);
+    }
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  pollRelay().catch((e) => log(`リレー確認失敗: ${e.message}`));
+  pollTimer = setInterval(() => {
+    pollRelay().catch((e) => log(`リレー確認失敗: ${e.message}`));
+  }, 5000);
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+// ---- ノウハウ ----
+
+async function refreshKnowhow() {
+  const result = await api('GET', '/api/knowhow');
+  const items = Array.isArray(result) ? result : (result?.knowhow || result?.items || []);
+  $('knowhowList').innerHTML = items.length
+    ? items.map((item) => `<li class="card">
+        <div class="title">${escapeHtml(item.title)}</div>
+        <div>${escapeHtml(item.body || '')}</div>
+        <div class="meta">${escapeHtml([item.scope, ...(item.tags || [])].filter(Boolean).join(' / '))}</div>
+      </li>`).join('')
+    : '<li class="empty">ノウハウはまだありません</li>';
+  setStatus('knowhowStatus', `${items.length}件`, 'ok');
+}
+
+async function shareKnowhow() {
+  const title = $('khTitle').value.trim();
+  const body = $('khBody').value.trim();
+  if (!title || !body) throw new Error('タイトルと本文が必要です');
+  const tags = $('khTags').value.split(',').map((t) => t.trim()).filter(Boolean);
+  await api('POST', '/api/knowhow', { title, body, tags });
+  $('khTitle').value = '';
+  $('khBody').value = '';
+  $('khTags').value = '';
+  log(`ノウハウを共有: ${title}`);
+  await refreshKnowhow();
+}
+
+// ---- 配線 ----
+
+function guard(statusId, fn) {
+  return async () => {
+    try { await fn(); } catch (err) {
+      setStatus(statusId, err.message, 'err');
+      log(`エラー: ${err.message}`);
+    }
+  };
+}
+
+$('serverUrl').value = store.serverUrl;
+$('serverUrl').addEventListener('change', () => { store.serverUrl = baseUrl(); });
+$('loginBtn').onclick = guard('loginStatus', login);
+$('logoutBtn').onclick = logout;
+$('registerBtn').onclick = guard('deviceStatus', registerThisDevice);
+$('devicesBtn').onclick = guard('deviceStatus', refreshDevices);
+$('sendTaskBtn').onclick = guard('taskStatus', sendTask);
+$('pollBtn').onclick = guard('connStatus', pollRelay);
+$('knowhowBtn').onclick = guard('knowhowStatus', refreshKnowhow);
+$('khShareBtn').onclick = guard('knowhowStatus', shareKnowhow);
+
+refreshConnStatus();
+renderApprovals();
+if (store.token) {
+  startPolling();
+  refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
+  refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+}

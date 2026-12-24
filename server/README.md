@@ -1,0 +1,94 @@
+# Kinomi サーバーアプリ
+
+アカウント・デバイス登録・指示/承認の中継・ノウハウ共有だけを担う薄いサーバー。
+ハーネス本体（調査→計画→実装→検証）やLLM推論はここでは動かさない。
+Windowsが実行ノード、Android/ブラウザは操作クライアント、という構成の中継点。
+
+- 依存なし（Node標準 `node:http` のみ）。データは `DATA_DIR/db.json` に保存
+- パスワードは scrypt ハッシュ、セッション/デバイストークンは SHA-256 ハッシュで保存
+  （平文はDBに残らない。デバイストークンは登録応答でのみ返る）
+- 肥大化対策: ノウハウ1件32KB・アカウント合計上限、中継ペイロード上限、
+  中継メッセージ保持期限（既定7日）・件数上限、`/api/usage` で使用量確認
+
+## 起動
+
+```sh
+cd server
+docker compose up -d --build
+curl http://127.0.0.1:8787/healthz
+```
+
+Dockerなしで直接動かす場合:
+
+```sh
+PORT=8787 DATA_DIR=./data node server.js
+```
+
+最初のアカウントを作ったら、`docker-compose.yml` の `ALLOW_SIGNUP` を
+`"false"` に変えて `docker compose up -d` で再起動すること。
+
+## 環境変数
+
+| 変数 | 既定値 | 意味 |
+|---|---|---|
+| `PORT` | `8787` | 待ち受けポート |
+| `DATA_DIR` | `./data`（Dockerでは `/data`） | `db.json` の置き場所 |
+| `ALLOW_SIGNUP` | `true` | 新規登録の可否 |
+| `MAX_BODY_BYTES` | `262144` | JSONボディ上限 |
+| `RELAY_RETENTION_DAYS` | `7` | 中継メッセージの保持日数 |
+| `RELAY_MAX_PAYLOAD_BYTES` | `65536` | 中継ペイロード上限 |
+| `RELAY_MAX_PER_ACCOUNT` | `1000` | 中継メッセージ件数上限（古い順に破棄） |
+| `KNOWHOW_MAX_ITEM_BYTES` | `32768` | ノウハウ1件の上限 |
+| `KNOWHOW_MAX_TOTAL_BYTES` | `10485760` | ノウハウ合計上限 |
+| `SESSION_TTL_DAYS` | `30` | ログインセッション期限 |
+
+## API
+
+認証は `Authorization: Bearer <token>`。トークンはログインセッションと
+デバイストークンの2種。デバイス登録・失効、ノウハウ登録・削除は
+セッション必須（デバイストークンでは不可）。
+
+| メソッド | パス | 内容 |
+|---|---|---|
+| GET | `/healthz` | ヘルスチェック（認証不要） |
+| POST | `/api/signup` | `{username, password}` → `{user, token}` |
+| POST | `/api/login` | `{username, password}` → `{user, token}` |
+| GET | `/api/me` | 自分のアカウント情報 |
+| POST | `/api/devices` | `{name, role: "execution"\|"operator"}` → `{device, deviceToken}` |
+| GET | `/api/devices` | デバイス一覧 |
+| DELETE | `/api/devices/:id` | デバイス失効（トークン無効化＋宛先中継削除） |
+| POST | `/api/relay` | `{toDeviceId, type, payload}` 宛先デバイスへ中継 |
+| GET | `/api/relay?deviceId=&markRead=true` | 未読取得（`markRead=true` で既読化、`includeRead=true` で既読含む） |
+| POST | `/api/relay/:id/read` | 個別に既読化 |
+| POST | `/api/notify` | `{type, payload}` アカウント内全デバイスへ配信（承認プロンプト等） |
+| POST | `/api/knowhow` | `{title, body, tags}` ノウハウ登録（内容ハッシュで重複排除） |
+| GET | `/api/knowhow?tag=&q=` | ノウハウ一覧・検索 |
+| DELETE | `/api/knowhow/:id` | ノウハウ削除 |
+| GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBファイルサイズ） |
+
+中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
+（承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、
+サーバーは中身を解釈しない。
+
+## セキュリティ注意
+
+- **ポートを直接インターネットへ公開しない。** compose は
+  `127.0.0.1:8787` にだけ bind している。外部からは HTTPS の
+  リバースプロキシ（Caddy / nginx 等）か Cloudflare Tunnel 経由で出すこと。
+  平文HTTPのまま公開するとトークンが盗聴される。
+- アカウント作成後は `ALLOW_SIGNUP=false` にする。
+- デバイストークンは登録時にしか表示されない。漏れたらデバイスを削除して
+  再登録する（失効は即時）。
+- 大きなデータ（スクショ・差分・ログ全文）は中継にもノウハウにも入れない。
+  クライアント側に置いて、パスやコミットSHAなどの参照だけを送る。
+- バックアップは `db.json`（volume `kinomi-data`）をコピーするだけ。
+  復元は停止中に差し替えて再起動。
+
+## 未確認事項
+
+- Docker実機でのビルド・起動・volume永続化は未確認（この環境にDockerがないため）。
+  `docker compose up -d --build` 後に `/healthz` と再起動後のデータ保持を確認すること。
+- 同時書き込みは単一プロセス前提（JSONファイル保存）。複数インスタンスで
+  同じ `DATA_DIR` を共有しないこと。規模が要るようになったらSQLite/PostgreSQLへ移行。
+- ログイン試行のレート制限・二要素認証は未実装。公開範囲を絞る前提の最小構成。
+- プッシュ通知（FCM等）は未接続。現状はクライアントのポーリングで中継を取得する想定。

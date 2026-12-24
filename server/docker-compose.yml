@@ -1,0 +1,22 @@
+services:
+  kinomi-server:
+    build: .
+    image: kinomi-server
+    container_name: kinomi-server
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+      # 最初のアカウントを作ったら false にして再起動すること
+      ALLOW_SIGNUP: "true"
+      RELAY_RETENTION_DAYS: "7"
+      KNOWHOW_MAX_ITEM_BYTES: "32768"
+      KNOWHOW_MAX_TOTAL_BYTES: "10485760"
+    ports:
+      # 直接インターネットへ公開しない。リバースプロキシ / Cloudflare Tunnel 経由で出す。
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - kinomi-data:/data
+
+volumes:
+  kinomi-data:

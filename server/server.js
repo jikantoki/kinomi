@@ -1,0 +1,593 @@
+// Kinomi アカウントサーバー (v0.4)
+// 薄い中継サーバー: アカウント / デバイス登録 / 指示・承認の中継 / ノウハウ共有。
+// ハーネス本体やLLM推論はここでは動かさない。依存なし (node:http のみ)。
+// データは DATA_DIR/db.json に保存する。肥大化対策として
+// サイズ上限・保持期限・使用量APIを持つ。
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
+
+const scrypt = promisify(crypto.scrypt);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function envInt(name, fallback) {
+  const v = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+function envBool(name, fallback) {
+  const v = (process.env[name] ?? '').toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+  if (['0', 'false', 'no', 'off'].includes(v)) return false;
+  return fallback;
+}
+
+export function defaultOptions() {
+  return {
+    port: envInt('PORT', 8787),
+    dataDir: process.env.DATA_DIR || path.join(process.cwd(), 'data'),
+    allowSignup: envBool('ALLOW_SIGNUP', true),
+    maxBodyBytes: envInt('MAX_BODY_BYTES', 256 * 1024),
+    relayRetentionDays: envInt('RELAY_RETENTION_DAYS', 7),
+    relayMaxPayloadBytes: envInt('RELAY_MAX_PAYLOAD_BYTES', 64 * 1024),
+    relayMaxPerAccount: envInt('RELAY_MAX_PER_ACCOUNT', 1000),
+    knowhowMaxItemBytes: envInt('KNOWHOW_MAX_ITEM_BYTES', 32 * 1024),
+    knowhowMaxTotalBytes: envInt('KNOWHOW_MAX_TOTAL_BYTES', 10 * 1024 * 1024),
+    sessionTtlDays: envInt('SESSION_TTL_DAYS', 30),
+  };
+}
+
+// ---------- ストア ----------
+
+function emptyDb() {
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [] };
+}
+
+class Store {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.file = path.join(dataDir, 'db.json');
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (fs.existsSync(this.file)) {
+      const raw = fs.readFileSync(this.file, 'utf8');
+      this.db = raw.trim() ? { ...emptyDb(), ...JSON.parse(raw) } : emptyDb();
+    } else {
+      this.db = emptyDb();
+      this.save();
+    }
+  }
+
+  save() {
+    const tmp = `${this.file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(this.db));
+    fs.renameSync(tmp, this.file);
+  }
+
+  fileSize() {
+    try { return fs.statSync(this.file).size; } catch { return 0; }
+  }
+}
+
+// ---------- 認証まわり ----------
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const key = await scrypt(password, salt, 64);
+  return `scrypt:${salt.toString('base64')}:${key.toString('base64')}`;
+}
+
+async function verifyPassword(password, stored) {
+  const parts = String(stored).split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const salt = Buffer.from(parts[1], 'base64');
+  const expected = Buffer.from(parts[2], 'base64');
+  const key = await scrypt(password, salt, expected.length);
+  return key.length === expected.length && crypto.timingSafeEqual(key, expected);
+}
+
+function newToken() {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+function tokenHash(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function contentHash(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function newId() {
+  return crypto.randomUUID();
+}
+
+// ---------- HTTPヘルパー ----------
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBodyBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBodyBytes) {
+        reject(new HttpError(413, 'body_too_large', `リクエストボディが上限 (${maxBodyBytes} bytes) を超えています`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new HttpError(400, 'invalid_json', 'JSONとして読めません'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function publicUser(user) {
+  return { id: user.id, username: user.username, createdAt: user.createdAt };
+}
+
+function publicDevice(device) {
+  return {
+    id: device.id,
+    name: device.name,
+    role: device.role,
+    createdAt: device.createdAt,
+    lastSeenAt: device.lastSeenAt,
+  };
+}
+
+function publicKnowhow(item) {
+  return {
+    id: item.id,
+    title: item.title,
+    body: item.body,
+    tags: item.tags,
+    size: item.size,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+// ---------- サーバー本体 ----------
+
+export function createServer(options = {}) {
+  const opts = { ...defaultOptions(), ...options };
+  const store = new Store(opts.dataDir);
+  const db = store.db;
+
+  function pruneRelay(now = Date.now()) {
+    const before = db.relay.length;
+    db.relay = db.relay.filter((m) => m.expiresAt > now);
+    // 期限切れセッションも掃除する
+    db.sessions = db.sessions.filter((s) => s.expiresAt > now);
+    if (db.relay.length !== before) store.save();
+  }
+
+  function issueSession(userId) {
+    const token = newToken();
+    const now = Date.now();
+    db.sessions.push({
+      id: newId(),
+      userId,
+      tokenHash: tokenHash(token),
+      createdAt: now,
+      expiresAt: now + opts.sessionTtlDays * DAY_MS,
+    });
+    store.save();
+    return token;
+  }
+
+  // Authorization: Bearer <token> を検証し { user, device|null, via } を返す
+  function authenticate(req) {
+    const header = req.headers.authorization || '';
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    if (!match) throw new HttpError(401, 'unauthorized', '認証トークンが必要です');
+    const hash = tokenHash(match[1].trim());
+
+    const session = db.sessions.find((s) => s.tokenHash === hash);
+    if (session) {
+      if (session.expiresAt <= Date.now()) {
+        throw new HttpError(401, 'session_expired', 'セッションの期限が切れています');
+      }
+      const user = db.users.find((u) => u.id === session.userId);
+      if (!user) throw new HttpError(401, 'unauthorized', 'ユーザーが見つかりません');
+      return { user, device: null, via: 'session' };
+    }
+
+    const device = db.devices.find((d) => d.tokenHash === hash);
+    if (device) {
+      const user = db.users.find((u) => u.id === device.userId);
+      if (!user) throw new HttpError(401, 'unauthorized', 'ユーザーが見つかりません');
+      device.lastSeenAt = Date.now();
+      return { user, device, via: 'device' };
+    }
+
+    throw new HttpError(401, 'unauthorized', 'トークンが無効です');
+  }
+
+  function requireSession(auth) {
+    if (auth.via !== 'session') {
+      throw new HttpError(403, 'session_required', 'この操作にはログインセッションが必要です');
+    }
+  }
+
+  function enqueueRelay(userId, { fromDeviceId = null, toDeviceId, type, payload }) {
+    const now = Date.now();
+    const msg = {
+      id: newId(),
+      userId,
+      fromDeviceId,
+      toDeviceId,
+      type,
+      payload: payload ?? null,
+      createdAt: now,
+      expiresAt: now + opts.relayRetentionDays * DAY_MS,
+      readAt: null,
+    };
+    db.relay.push(msg);
+    // アカウント単位の上限を超えたら古いものから落とす
+    const mine = db.relay.filter((m) => m.userId === userId);
+    if (mine.length > opts.relayMaxPerAccount) {
+      const drop = new Set(
+        mine.sort((a, b) => a.createdAt - b.createdAt)
+          .slice(0, mine.length - opts.relayMaxPerAccount)
+          .map((m) => m.id),
+      );
+      db.relay = db.relay.filter((m) => !drop.has(m.id));
+    }
+    return msg;
+  }
+
+  function checkPayloadSize(payload) {
+    const size = Buffer.byteLength(JSON.stringify(payload ?? null));
+    if (size > opts.relayMaxPayloadBytes) {
+      throw new HttpError(413, 'payload_too_large',
+        `中継ペイロードが上限 (${opts.relayMaxPayloadBytes} bytes) を超えています。大きなデータはクライアント側に置いて参照だけ送ってください`);
+    }
+  }
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    const method = req.method;
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'authorization, content-type',
+        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+      });
+      return res.end();
+    }
+
+    pruneRelay();
+
+    // --- ヘルスチェック ---
+    if (method === 'GET' && pathname === '/healthz') {
+      return sendJson(res, 200, { ok: true, service: 'kinomi-server', time: new Date().toISOString() });
+    }
+
+    // --- 認証 ---
+    if (method === 'POST' && pathname === '/api/signup') {
+      if (!opts.allowSignup) {
+        throw new HttpError(403, 'signup_disabled', '新規登録は無効化されています (ALLOW_SIGNUP)');
+      }
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const username = String(body.username ?? body.email ?? '').trim();
+      const password = String(body.password ?? '');
+      if (!username) throw new HttpError(400, 'invalid', 'username が必要です');
+      if (password.length < 8) throw new HttpError(400, 'invalid', 'パスワードは8文字以上にしてください');
+      if (db.users.some((u) => u.username === username)) {
+        throw new HttpError(409, 'username_taken', 'そのユーザー名は既に使われています');
+      }
+      const user = {
+        id: newId(),
+        username,
+        passwordHash: await hashPassword(password),
+        createdAt: Date.now(),
+      };
+      db.users.push(user);
+      const token = issueSession(user.id);
+      return sendJson(res, 201, { user: publicUser(user), token });
+    }
+
+    if (method === 'POST' && pathname === '/api/login') {
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const username = String(body.username ?? body.email ?? '').trim();
+      const password = String(body.password ?? '');
+      const user = db.users.find((u) => u.username === username);
+      // ユーザー有無で応答を変えない
+      if (!user || !(await verifyPassword(password, user.passwordHash))) {
+        throw new HttpError(401, 'invalid_credentials', 'ユーザー名またはパスワードが違います');
+      }
+      const token = issueSession(user.id);
+      return sendJson(res, 200, { user: publicUser(user), token });
+    }
+
+    if (method === 'GET' && pathname === '/api/me') {
+      const auth = authenticate(req);
+      return sendJson(res, 200, {
+        user: publicUser(auth.user),
+        via: auth.via,
+        device: auth.device ? publicDevice(auth.device) : null,
+      });
+    }
+
+    // --- デバイス ---
+    if (method === 'POST' && pathname === '/api/devices') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const name = String(body.name ?? '').trim();
+      const role = String(body.role ?? 'operator');
+      if (!name) throw new HttpError(400, 'invalid', 'デバイス名が必要です');
+      if (!['execution', 'operator'].includes(role)) {
+        throw new HttpError(400, 'invalid', 'role は execution か operator です');
+      }
+      const token = newToken();
+      const device = {
+        id: newId(),
+        userId: auth.user.id,
+        name,
+        role,
+        tokenHash: tokenHash(token),
+        createdAt: Date.now(),
+        lastSeenAt: null,
+      };
+      db.devices.push(device);
+      store.save();
+      // デバイストークンはこの応答でのみ返す (保存はハッシュのみ)
+      return sendJson(res, 201, { device: publicDevice(device), deviceToken: token });
+    }
+
+    if (method === 'GET' && pathname === '/api/devices') {
+      const auth = authenticate(req);
+      const devices = db.devices.filter((d) => d.userId === auth.user.id);
+      return sendJson(res, 200, { devices: devices.map(publicDevice) });
+    }
+
+    const deviceDelete = /^\/api\/devices\/([^/]+)$/.exec(pathname);
+    if (method === 'DELETE' && deviceDelete) {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const id = decodeURIComponent(deviceDelete[1]);
+      const idx = db.devices.findIndex((d) => d.id === id && d.userId === auth.user.id);
+      if (idx === -1) throw new HttpError(404, 'not_found', 'デバイスが見つかりません');
+      db.devices.splice(idx, 1);
+      db.relay = db.relay.filter((m) => m.toDeviceId !== id);
+      store.save();
+      return sendJson(res, 200, { ok: true, deleted: id });
+    }
+
+    // --- 中継 ---
+    if (method === 'POST' && pathname === '/api/relay') {
+      const auth = authenticate(req);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const toDeviceId = String(body.toDeviceId ?? '');
+      const type = String(body.type ?? 'message');
+      const target = db.devices.find((d) => d.id === toDeviceId && d.userId === auth.user.id);
+      if (!target) throw new HttpError(404, 'not_found', '宛先デバイスが見つかりません');
+      checkPayloadSize(body.payload);
+      const msg = enqueueRelay(auth.user.id, {
+        fromDeviceId: auth.device?.id ?? (body.fromDeviceId || null),
+        toDeviceId,
+        type,
+        payload: body.payload,
+      });
+      store.save();
+      return sendJson(res, 201, { message: msg });
+    }
+
+    if (method === 'GET' && pathname === '/api/relay') {
+      const auth = authenticate(req);
+      const deviceId = url.searchParams.get('deviceId') || auth.device?.id || '';
+      if (!deviceId) throw new HttpError(400, 'invalid', 'deviceId が必要です');
+      if (auth.via === 'device' && auth.device.id !== deviceId) {
+        throw new HttpError(403, 'forbidden', '他デバイス宛の中継は取得できません');
+      }
+      const owned = db.devices.some((d) => d.id === deviceId && d.userId === auth.user.id);
+      if (!owned) throw new HttpError(404, 'not_found', 'デバイスが見つかりません');
+      const includeRead = url.searchParams.get('includeRead') === 'true';
+      const markRead = url.searchParams.get('markRead') === 'true';
+      const messages = db.relay
+        .filter((m) => m.userId === auth.user.id && m.toDeviceId === deviceId)
+        .filter((m) => includeRead || !m.readAt)
+        .sort((a, b) => a.createdAt - b.createdAt);
+      if (markRead && messages.length) {
+        const now = Date.now();
+        for (const m of messages) if (!m.readAt) m.readAt = now;
+        store.save();
+      }
+      return sendJson(res, 200, { messages });
+    }
+
+    const relayRead = /^\/api\/relay\/([^/]+)\/read$/.exec(pathname);
+    if (method === 'POST' && relayRead) {
+      const auth = authenticate(req);
+      const id = decodeURIComponent(relayRead[1]);
+      const msg = db.relay.find((m) => m.id === id && m.userId === auth.user.id);
+      if (!msg) throw new HttpError(404, 'not_found', 'メッセージが見つかりません');
+      if (auth.via === 'device' && auth.device.id !== msg.toDeviceId) {
+        throw new HttpError(403, 'forbidden', '他デバイス宛のメッセージは操作できません');
+      }
+      msg.readAt = Date.now();
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // 全端末通知 (承認プロンプト等)
+    if (method === 'POST' && pathname === '/api/notify') {
+      const auth = authenticate(req);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const type = String(body.type ?? 'notification');
+      checkPayloadSize(body.payload);
+      const devices = db.devices.filter((d) => d.userId === auth.user.id);
+      const messages = devices.map((d) => enqueueRelay(auth.user.id, {
+        fromDeviceId: auth.device?.id ?? null,
+        toDeviceId: d.id,
+        type,
+        payload: body.payload,
+      }));
+      store.save();
+      return sendJson(res, 201, { delivered: messages.length, deviceIds: devices.map((d) => d.id) });
+    }
+
+    // --- ノウハウ共有 ---
+    if (method === 'POST' && pathname === '/api/knowhow') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const title = String(body.title ?? '').trim();
+      const text = String(body.body ?? '');
+      const tags = Array.isArray(body.tags) ? body.tags.map(String).slice(0, 20) : [];
+      if (!title) throw new HttpError(400, 'invalid', 'title が必要です');
+      const size = Buffer.byteLength(title) + Buffer.byteLength(text)
+        + Buffer.byteLength(JSON.stringify(tags));
+      if (size > opts.knowhowMaxItemBytes) {
+        throw new HttpError(413, 'knowhow_too_large',
+          `ノウハウ1件の上限 (${opts.knowhowMaxItemBytes} bytes) を超えています。蒸留した要点だけを共有してください`);
+      }
+      const hash = contentHash(`${title}\n${text}\n${tags.join(',')}`);
+      const existing = db.knowhow.find((k) => k.userId === auth.user.id && k.hash === hash);
+      if (existing) {
+        return sendJson(res, 200, { knowhow: publicKnowhow(existing), deduplicated: true });
+      }
+      const total = db.knowhow
+        .filter((k) => k.userId === auth.user.id)
+        .reduce((sum, k) => sum + k.size, 0);
+      if (total + size > opts.knowhowMaxTotalBytes) {
+        throw new HttpError(413, 'knowhow_quota_exceeded',
+          `アカウントのノウハウ合計上限 (${opts.knowhowMaxTotalBytes} bytes) を超えます。古いものを削除してください`);
+      }
+      const now = Date.now();
+      const item = {
+        id: newId(),
+        userId: auth.user.id,
+        title,
+        body: text,
+        tags,
+        hash,
+        size,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.knowhow.push(item);
+      store.save();
+      return sendJson(res, 201, { knowhow: publicKnowhow(item), deduplicated: false });
+    }
+
+    if (method === 'GET' && pathname === '/api/knowhow') {
+      const auth = authenticate(req);
+      const tag = url.searchParams.get('tag');
+      const q = (url.searchParams.get('q') || '').toLowerCase();
+      let items = db.knowhow.filter((k) => k.userId === auth.user.id);
+      if (tag) items = items.filter((k) => k.tags.includes(tag));
+      if (q) {
+        items = items.filter((k) =>
+          k.title.toLowerCase().includes(q) || k.body.toLowerCase().includes(q));
+      }
+      items = items.sort((a, b) => b.updatedAt - a.updatedAt);
+      return sendJson(res, 200, { knowhow: items.map(publicKnowhow) });
+    }
+
+    const knowhowDelete = /^\/api\/knowhow\/([^/]+)$/.exec(pathname);
+    if (method === 'DELETE' && knowhowDelete) {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const id = decodeURIComponent(knowhowDelete[1]);
+      const idx = db.knowhow.findIndex((k) => k.id === id && k.userId === auth.user.id);
+      if (idx === -1) throw new HttpError(404, 'not_found', 'ノウハウが見つかりません');
+      db.knowhow.splice(idx, 1);
+      store.save();
+      return sendJson(res, 200, { ok: true, deleted: id });
+    }
+
+    // --- 使用量 ---
+    if (method === 'GET' && pathname === '/api/usage') {
+      const auth = authenticate(req);
+      const mine = (arr) => arr.filter((x) => x.userId === auth.user.id);
+      const bytes = (arr) => Buffer.byteLength(JSON.stringify(arr));
+      const knowhow = mine(db.knowhow);
+      return sendJson(res, 200, {
+        usage: {
+          devices: { count: mine(db.devices).length, bytes: bytes(mine(db.devices)) },
+          relay: {
+            count: mine(db.relay).length,
+            unread: mine(db.relay).filter((m) => !m.readAt).length,
+            bytes: bytes(mine(db.relay)),
+            retentionDays: opts.relayRetentionDays,
+            maxPerAccount: opts.relayMaxPerAccount,
+          },
+          knowhow: {
+            count: knowhow.length,
+            bytes: knowhow.reduce((sum, k) => sum + k.size, 0),
+            maxItemBytes: opts.knowhowMaxItemBytes,
+            maxTotalBytes: opts.knowhowMaxTotalBytes,
+          },
+          databaseFileBytes: store.fileSize(),
+        },
+      });
+    }
+
+    throw new HttpError(404, 'not_found', `エンドポイントがありません: ${method} ${pathname}`);
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      if (res.headersSent) return res.end();
+      if (err instanceof HttpError) {
+        sendJson(res, err.status, { error: err.message, code: err.code });
+      } else {
+        console.error('[kinomi-server]', err);
+        sendJson(res, 500, { error: 'サーバー内部エラー', code: 'internal' });
+      }
+    });
+  });
+  server.kinomiOptions = opts;
+  return server;
+}
+
+export function startServer(options = {}) {
+  const opts = { ...defaultOptions(), ...options };
+  const server = createServer(opts);
+  server.listen(opts.port, () => {
+    console.log(`[kinomi-server] listening on :${opts.port} dataDir=${opts.dataDir} signup=${opts.allowSignup ? 'on' : 'off'}`);
+  });
+  return server;
+}
+
+const isMain = process.argv[1]
+  && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMain) startServer();
