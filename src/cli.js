@@ -8,6 +8,8 @@ import { loadConfig, saveTask, configPath } from './config.js';
 import { createTaskQueue, isWithinWindow } from './queue.js';
 import { buildHandoverReport, summarizeQueueRun } from './report.js';
 import { fireWebhooks } from './webhook.js';
+import { getDiff } from './git.js';
+import { reviewDiff, formatReview } from './review.js';
 import { runTask } from './agent.js';
 
 function parseArgs(argv) {
@@ -27,7 +29,7 @@ function parseArgs(argv) {
 }
 
 const argv = process.argv.slice(2);
-const subcommand = ['queue-add', 'queue-list', 'queue-run'].includes(argv[0]) ? argv.shift() : null;
+const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review'].includes(argv[0]) ? argv.shift() : null;
 const opts = parseArgs(argv);
 const config = loadConfig();
 const queueFile = path.join(path.dirname(configPath()), 'queue.json');
@@ -50,7 +52,7 @@ const llm = {
   apiKey: opts.apiKey || config.llm.apiKey,
   model: opts.model || config.llm.model,
 };
-if (!opts.instruction && subcommand !== 'queue-run') {
+if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review') {
   console.error('使い方: node src/cli.js "タスク内容" [--workspace DIR] [--model NAME] [--base-url URL]');
   console.error('       node src/cli.js queue-add "タスク内容" / queue-list / queue-run [--yes]');
   process.exit(1);
@@ -69,6 +71,13 @@ async function requestApproval({ command, reasons }) {
   return /^y(es)?$/i.test(answer.trim());
 }
 
+if (subcommand === 'review') {
+  const diff = await getDiff(workspace);
+  if (!diff.trim()) { console.log('diffがありません'); process.exit(0); }
+  const result = await reviewDiff({ diff, llm: llm.model ? llm : null });
+  console.log(formatReview(result));
+  process.exit(result.findings?.some((f) => f.severity === 'high') ? 2 : 0);
+}
 if (subcommand === 'queue-run') {
   const q = createTaskQueue(queueFile);
   q.recover();

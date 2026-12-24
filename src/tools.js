@@ -9,6 +9,9 @@ import { getStatus, getDiffSummary } from './git.js';
 import { detectVerifyCommands } from './verify.js';
 import { getPageText } from './cdp.js';
 import { createGuiClient } from './gui.js';
+import { listConflicts, readConflict, resolveConflict, autoResolve } from './conflict.js';
+import { staticReviewChecks, formatReview } from './review.js';
+import { getDiff } from './git.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
 const MAX_READ_BYTES = 200_000;
@@ -178,6 +181,25 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       await gui().key({ keys, expectTitle });
       return { ok: true, output: `キー送信: ${keys.join('+')}` };
     },
+    async conflict_list() {
+      const files = await listConflicts(root);
+      return { ok: true, output: files.length ? files.join('\n') : '競合はありません' };
+    },
+    async conflict_read({ path: rel } = {}) {
+      const c = await readConflict(root, rel);
+      return { ok: true, output: JSON.stringify(c, null, 2).slice(0, MAX_OUTPUT_CHARS) };
+    },
+    async conflict_resolve({ path: rel, content, strategy } = {}) {
+      const r = strategy
+        ? await autoResolve(root, rel, strategy)
+        : await resolveConflict(root, rel, content);
+      return { ok: true, output: `解決済み: ${rel} / 残り競合: ${(r.remaining || []).join(', ') || 'なし'}` };
+    },
+    async review_diff() {
+      const diff = await getDiff(root);
+      const findings = staticReviewChecks(diff);
+      return { ok: true, output: formatReview(findings) };
+    },
     verify_commands() {
       const cmds = detectVerifyCommands(root);
       return { ok: true, output: cmds.length ? cmds.map((c) => `${c.command} (${c.kind})`).join('\n') : '検証コマンドを検出できませんでした' };
@@ -270,6 +292,10 @@ export const TOOL_DEFS = {
   gui_click: { type: 'function', function: { name: 'gui_click', description: '指定座標をクリック。expectTitleで前面ウィンドウを照合し不一致なら入力しない', parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, expectTitle: { type: 'string' } }, required: ['x', 'y'] } } },
   gui_type: { type: 'function', function: { name: 'gui_type', description: 'テキストを入力する。expectTitleで前面照合', parameters: { type: 'object', properties: { text: { type: 'string' }, expectTitle: { type: 'string' } }, required: ['text'] } } },
   gui_key: { type: 'function', function: { name: 'gui_key', description: 'キー送信。例 keys=["ctrl","s"]。expectTitleで前面照合', parameters: { type: 'object', properties: { keys: { type: 'array', items: { type: 'string' } }, expectTitle: { type: 'string' } }, required: ['keys'] } } },
+  conflict_list: { type: 'function', function: { name: 'conflict_list', description: 'マージ競合ファイル一覧', parameters: { type: 'object', properties: {} } } },
+  conflict_read: { type: 'function', function: { name: 'conflict_read', description: '競合ファイルのours/theirs/baseと競合区間を読む', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  conflict_resolve: { type: 'function', function: { name: 'conflict_resolve', description: '競合を解決する。contentに解決後全文、またはstrategy=ours/theirs。競合マーカー残しは拒否される', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' }, strategy: { type: 'string' } }, required: ['path'] } } },
+  review_diff: { type: 'function', function: { name: 'review_diff', description: '現在のdiffに決定的コードレビュー（console残し・秘密情報・テスト無し等）をかける', parameters: { type: 'object', properties: {} } } },
   set_phase: {
     type: 'function',
     function: {
@@ -304,9 +330,9 @@ export const TOOL_DEFS = {
 
 // フェーズごとに使えるツール（調査中は編集させない）
 export const PHASE_TOOLS = {
-  investigate: ['list_files', 'read_file', 'search_text', 'web_fetch', 'browser_text', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
+  investigate: ['list_files', 'read_file', 'search_text', 'web_fetch', 'browser_text', 'excel_read', 'git_status', 'conflict_list', 'conflict_read', 'review_diff', 'verify_commands', 'set_phase'],
   plan: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
-  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'gui_foreground', 'gui_screenshot', 'gui_click', 'gui_type', 'gui_key', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
-  verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'gui_foreground', 'gui_screenshot', 'verify_commands', 'run_command', 'set_phase', 'finish'],
+  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'gui_foreground', 'gui_screenshot', 'gui_click', 'gui_type', 'gui_key', 'conflict_list', 'conflict_read', 'conflict_resolve', 'review_diff', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
+  verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'gui_foreground', 'gui_screenshot', 'conflict_list', 'review_diff', 'verify_commands', 'run_command', 'set_phase', 'finish'],
   report: ['finish'],
 };

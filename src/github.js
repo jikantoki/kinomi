@@ -122,10 +122,123 @@ export function createGitHubClient({
     return { total: data?.total_count ?? runs.length, state, counts, runs };
   }
 
+  // (owner, repo, opts) と ({owner, repo, ...opts}) の両形式を受ける
+  function normalize(owner, repo, opts) {
+    if (owner && typeof owner === 'object') {
+      const { owner: o, repo: r, ...rest } = owner;
+      return [o, r, rest];
+    }
+    return [owner, repo, opts || {}];
+  }
+
+  async function createIssue(owner, repo, opts) {
+    const [o, r, { title, body = '', labels, assignees }] = normalize(owner, repo, opts);
+    if (!title) throw new Error('createIssueにはtitleが必要です');
+    const data = await request('POST', `${repoPath(o, r)}/issues`, {
+      title, body,
+      ...(labels?.length ? { labels } : {}),
+      ...(assignees?.length ? { assignees } : {}),
+    });
+    return { number: data.number, title: data.title, url: data.html_url, state: data.state };
+  }
+
+  async function commentOnIssue(owner, repo, opts) {
+    const [o, r, { number, body }] = normalize(owner, repo, opts);
+    if (!number || !body) throw new Error('commentOnIssueにはnumberとbodyが必要です');
+    const data = await request('POST', `${repoPath(o, r)}/issues/${number}/comments`, { body });
+    return { id: data.id, url: data.html_url, author: data.user?.login || null };
+  }
+
+  // PRへの通常コメントもIssues API共用
+  const commentOnPullRequest = commentOnIssue;
+
+  async function listPullRequests(owner, repo, opts) {
+    const [o, r, { state = 'open', perPage = 30, base, head }] = normalize(owner, repo, opts);
+    const params = new URLSearchParams({ state, per_page: String(perPage) });
+    if (base) params.set('base', base);
+    if (head) params.set('head', head);
+    const data = await request('GET', `${repoPath(o, r)}/pulls?${params}`);
+    return (data || []).map((pr) => ({
+      number: pr.number, title: pr.title, state: pr.state, draft: pr.draft,
+      url: pr.html_url, author: pr.user?.login || null,
+      head: pr.head?.ref, headSha: pr.head?.sha, base: pr.base?.ref,
+      createdAt: pr.created_at, updatedAt: pr.updated_at,
+    }));
+  }
+
+  async function getPullRequest(owner, repo, opts) {
+    const [o, r, { number }] = normalize(owner, repo, opts);
+    if (!number) throw new Error('getPullRequestにはnumberが必要です');
+    const pr = await request('GET', `${repoPath(o, r)}/pulls/${number}`);
+    return {
+      number: pr.number, title: pr.title, body: pr.body || '', state: pr.state,
+      draft: pr.draft, merged: Boolean(pr.merged), mergeable: pr.mergeable,
+      mergeableState: pr.mergeable_state, url: pr.html_url,
+      author: pr.user?.login || null,
+      head: pr.head?.ref, headSha: pr.head?.sha, base: pr.base?.ref,
+      changedFiles: pr.changed_files, additions: pr.additions, deletions: pr.deletions,
+    };
+  }
+
+  async function mergePullRequest(owner, repo, opts) {
+    const [o, r, { number, method = 'merge', commitTitle, commitMessage, sha }] = normalize(owner, repo, opts);
+    if (!number) throw new Error('mergePullRequestにはnumberが必要です');
+    if (!['merge', 'squash', 'rebase'].includes(method)) {
+      throw new Error(`merge methodは merge/squash/rebase のいずれかです: ${method}`);
+    }
+    const data = await request('PUT', `${repoPath(o, r)}/pulls/${number}/merge`, {
+      merge_method: method,
+      ...(commitTitle ? { commit_title: commitTitle } : {}),
+      ...(commitMessage ? { commit_message: commitMessage } : {}),
+      ...(sha ? { sha } : {}),
+    });
+    return { merged: Boolean(data.merged), sha: data.sha, message: data.message };
+  }
+
+  async function reviewPullRequest(owner, repo, opts) {
+    const [o, r, { number, event = 'COMMENT', body = '', comments }] = normalize(owner, repo, opts);
+    if (!number) throw new Error('reviewPullRequestにはnumberが必要です');
+    if (!['COMMENT', 'APPROVE', 'REQUEST_CHANGES'].includes(event)) {
+      throw new Error(`review eventは COMMENT/APPROVE/REQUEST_CHANGES のいずれかです: ${event}`);
+    }
+    if (event !== 'APPROVE' && !body && !comments?.length) {
+      throw new Error('COMMENT/REQUEST_CHANGESにはbodyが必要です');
+    }
+    const data = await request('POST', `${repoPath(o, r)}/pulls/${number}/reviews`, {
+      event, body, ...(comments?.length ? { comments } : {}),
+    });
+    return { id: data.id, state: data.state, url: data.html_url };
+  }
+
+  // 行コメント。inReplyTo指定時は既存コメントへの返信
+  async function createReviewComment(owner, repo, opts) {
+    const [o, r, { number, body, commitId, path, line, side, inReplyTo }] = normalize(owner, repo, opts);
+    if (!number || !body) throw new Error('createReviewCommentにはnumberとbodyが必要です');
+    if (inReplyTo) {
+      const data = await request('POST', `${repoPath(o, r)}/pulls/${number}/comments/${inReplyTo}/replies`, { body });
+      return { id: data.id, url: data.html_url };
+    }
+    if (!commitId || !path || !line) {
+      throw new Error('行コメントにはcommitIdとpathとlineが必要です（返信ならinReplyTo）');
+    }
+    const data = await request('POST', `${repoPath(o, r)}/pulls/${number}/comments`, {
+      body, commit_id: commitId, path, line, ...(side ? { side } : {}),
+    });
+    return { id: data.id, url: data.html_url, path: data.path, line: data.line };
+  }
+
   return {
     request,
     listIssues,
+    createIssue,
+    commentOnIssue,
+    commentOnPullRequest,
+    listPullRequests,
+    getPullRequest,
     createPullRequest,
+    mergePullRequest,
+    reviewPullRequest,
+    createReviewComment,
     getCheckRuns,
     getCiStatus: getCheckRuns,
   };
@@ -142,3 +255,28 @@ export async function getCheckRuns({ owner, repo, ref, token, baseUrl, fetchImpl
   return createGitHubClient({ token, baseUrl, fetchImpl }).getCheckRuns(owner, repo, ref);
 }
 export const getCiStatus = getCheckRuns;
+
+export async function createIssue({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).createIssue(owner, repo, opts);
+}
+export async function commentOnIssue({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).commentOnIssue(owner, repo, opts);
+}
+export async function commentOnPullRequest({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).commentOnPullRequest(owner, repo, opts);
+}
+export async function listPullRequests({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).listPullRequests(owner, repo, opts);
+}
+export async function getPullRequest({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).getPullRequest(owner, repo, opts);
+}
+export async function mergePullRequest({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).mergePullRequest(owner, repo, opts);
+}
+export async function reviewPullRequest({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).reviewPullRequest(owner, repo, opts);
+}
+export async function createReviewComment({ owner, repo, token, baseUrl, fetchImpl, ...opts } = {}) {
+  return createGitHubClient({ token, baseUrl, fetchImpl }).createReviewComment(owner, repo, opts);
+}
