@@ -47,7 +47,7 @@
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.1</small></div>
+    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.2</small></div>
     <div id="log"></div>
     <div class="composer">
       <textarea id="instruction" placeholder="指示を入力…（例: テストが落ちている原因を調べて直して）"></textarea>
@@ -74,6 +74,9 @@
     <label>ブラックリスト（カンマ区切り）</label>
     <input id="blacklist" placeholder="例: rm, shutdown">
     <button id="save" style="width:100%;padding:10px 0;margin-top:16px">設定を保存</button>
+    <h5>リマインド</h5>
+    <div class="row"><input id="reminderText" placeholder="例: 明日9時に免許更新"><button class="ghost" id="reminderAdd">追加</button></div>
+    <div id="reminders" style="margin-top:9px"></div>
     <h5>最近のタスク</h5>
     <div id="history"></div>
   </div>

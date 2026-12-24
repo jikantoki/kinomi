@@ -13,6 +13,9 @@ export const DEFAULT_CONFIG = {
   maxSteps: 60,
   approvalTimeoutMs: 5 * 60 * 1000,
   permissions: DEFAULT_PERMISSION_SETTINGS,
+  webhooks: [],
+  webhookPermissions: {},
+  github: { token: '', repo: '' },
 };
 
 export function configPath() {
@@ -26,6 +29,9 @@ export function loadConfig(file = configPath()) {
       ...DEFAULT_CONFIG,
       ...raw,
       llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
+      webhooks: raw.webhooks || [],
+      webhookPermissions: raw.webhookPermissions || {},
+      github: { token: '', repo: '', ...(raw.github || {}) },
       permissions: {
         categories: { ...DEFAULT_PERMISSION_SETTINGS.categories, ...(raw.permissions?.categories || {}) },
         whitelist: raw.permissions?.whitelist || [],

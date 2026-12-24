@@ -1,7 +1,9 @@
 import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, saveConfig, loadTasks, saveTask } from '../src/config.js';
+import { loadConfig, saveConfig, loadTasks, saveTask, configPath } from '../src/config.js';
+import { createReminderStore, parseReminderText } from '../src/reminders.js';
+import path2 from 'node:path';
 import { runTask } from '../src/agent.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +31,13 @@ app.on('window-all-closed', () => {
 ipcMain.handle('config:get', () => loadConfig());
 ipcMain.handle('config:save', (_e, config) => { saveConfig(config); return true; });
 ipcMain.handle('tasks:list', () => loadTasks());
+const reminderStore = () => createReminderStore(path2.join(path2.dirname(configPath()), 'reminders.json'));
+ipcMain.handle('reminders:list', () => reminderStore().list());
+ipcMain.handle('reminders:add', (_e, text) => {
+  const parsed = parseReminderText(text);
+  return reminderStore().add(parsed);
+});
+ipcMain.handle('reminders:complete', (_e, id) => reminderStore().complete(id));
 ipcMain.handle('workspace:pick', async () => {
   const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
   return result.canceled ? null : result.filePaths[0];
@@ -52,6 +61,8 @@ ipcMain.handle('task:start', async (_e, instruction) => {
     workspace: config.workspace,
     llm: config.llm,
     permissionSettings: config.permissions,
+    webhooks: config.webhooks,
+    webhookPermissions: config.webhookPermissions,
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
     requestApproval: ({ command, purpose, reasons, cwd }) => new Promise((resolve) => {

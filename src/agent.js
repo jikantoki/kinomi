@@ -2,6 +2,8 @@
 import crypto from 'node:crypto';
 import { createTools, TOOL_DEFS, PHASE_TOOLS } from './tools.js';
 import { chatCompletion, extractToolCall } from './llm.js';
+import { isGitRepo, createCheckpoint, getDiffSummary } from './git.js';
+import { fireWebhooks } from './webhook.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
 
@@ -47,8 +49,11 @@ export async function runTask({
   maxSteps = 60,
   onEvent = () => {},
   fetchImpl,
+  webhooks = [],
+  webhookPermissions,
+  resumeFrom = null,
 }) {
-  const state = createTaskState(instruction);
+  const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -59,7 +64,19 @@ export async function runTask({
     state.updatedAt = new Date().toISOString();
     onEvent({ type, state: structuredClone(state), ...data });
   };
-  emit('started');
+  if (!resumeFrom && await isGitRepo(workspace).catch(() => false)) {
+    state.checkpoint = await createCheckpoint(workspace, { label: instruction }).catch(() => null);
+  }
+  const notify = (event) => {
+    if (webhooks.length) {
+      fireWebhooks(webhooks, event, {
+        summary: state.result?.summary || instruction,
+        task: { id: state.id, status: state.status, phase: state.phase },
+      }, { settings: webhookPermissions }).catch(() => {});
+    }
+  };
+  emit(resumeFrom ? 'resumed' : 'started');
+  notify('task.started');
 
   while (state.steps < maxSteps) {
     state.steps++;
@@ -75,7 +92,7 @@ export async function runTask({
     } catch (err) {
       state.status = 'failed';
       state.result = { summary: `LLM接続失敗: ${err.message}`, unverified: ['タスク未完了'] };
-      emit('failed');
+      emit('failed'); notify('task.failed');
       return state;
     }
 
@@ -138,7 +155,10 @@ export async function runTask({
       }
       state.status = hasEvidence ? 'completed' : 'completed-unverified';
       state.result = { summary: call.args.summary || '', unverified };
-      emit('finished');
+      if (await isGitRepo(workspace).catch(() => false)) {
+        state.diffSummary = (await getDiffSummary(workspace).catch(() => null))?.text || '';
+      }
+      emit('finished'); notify('task.completed');
       return state;
     }
 
@@ -187,6 +207,6 @@ export async function runTask({
     summary: `ステップ上限(${maxSteps})に達しました。フェーズ: ${state.phase}、変更ファイル: ${state.changedFiles.join(', ') || 'なし'}`,
     unverified: ['タスク未完了。途中成果と失敗記録を引き継いでください'],
   };
-  emit('exhausted');
+  emit('exhausted'); notify('task.failed');
   return state;
 }

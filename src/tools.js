@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exec } from 'node:child_process';
 import { decideCommand } from './permissions.js';
+import { fetchWebPage } from './web.js';
+import { readXlsx, sheetsToChecklist } from './excel.js';
+import { getStatus, getDiffSummary } from './git.js';
+import { detectVerifyCommands } from './verify.js';
+import { getPageText } from './cdp.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
 const MAX_READ_BYTES = 200_000;
@@ -132,6 +137,27 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       return { ok: true, output: `${rel} を作成しました`, changedFile: rel };
     },
     run_command: runCommand,
+    async web_fetch({ url } = {}) {
+      const page = await fetchWebPage(url);
+      return { ok: true, output: `# ${page.title}\nURL: ${page.finalUrl} (${page.fetchedAt})${page.spaLikely ? '\n[SPAの可能性: 本文が短い。browser_textでレンダリング後取得を検討]' : ''}\n\n${page.text}` };
+    },
+    async browser_text({ port = 9222, urlIncludes = '' } = {}) {
+      const text = await getPageText(port, { urlIncludes, waitMs: 1000 });
+      return { ok: true, output: String(text).slice(0, MAX_OUTPUT_CHARS) };
+    },
+    excel_read({ path: rel } = {}) {
+      const abs = resolveInWorkspace(root, rel);
+      const { sheets } = readXlsx(abs);
+      return { ok: true, output: sheetsToChecklist(sheets).slice(0, MAX_OUTPUT_CHARS) };
+    },
+    async git_status() {
+      const [status, summary] = await Promise.all([getStatus(root), getDiffSummary(root)]);
+      return { ok: true, output: `${JSON.stringify(status, null, 2)}\n${summary.text || ''}` };
+    },
+    verify_commands() {
+      const cmds = detectVerifyCommands(root);
+      return { ok: true, output: cmds.length ? cmds.map((c) => `${c.command} (${c.kind})`).join('\n') : '検証コマンドを検出できませんでした' };
+    },
   };
 
   return impl;
@@ -210,6 +236,11 @@ export const TOOL_DEFS = {
       },
     },
   },
+  web_fetch: { type: 'function', function: { name: 'web_fetch', description: 'Webページを取得して本文テキストを読む。SPAはbrowser_textを使う', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+  browser_text: { type: 'function', function: { name: 'browser_text', description: 'CDP接続したChromeからレンダリング後のページテキストを取得する（SPA用）', parameters: { type: 'object', properties: { port: { type: 'number' }, urlIncludes: { type: 'string' } } } } },
+  excel_read: { type: 'function', function: { name: 'excel_read', description: 'Excel設計書(.xlsx)を読み、シート・セル単位の仕様チェックリストとして返す', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  git_status: { type: 'function', function: { name: 'git_status', description: 'gitの状態とdiff要約を取得する', parameters: { type: 'object', properties: {} } } },
+  verify_commands: { type: 'function', function: { name: 'verify_commands', description: 'ワークスペースの検証コマンド候補（テスト/ビルド等）を検出する', parameters: { type: 'object', properties: {} } } },
   set_phase: {
     type: 'function',
     function: {
@@ -244,9 +275,9 @@ export const TOOL_DEFS = {
 
 // フェーズごとに使えるツール（調査中は編集させない）
 export const PHASE_TOOLS = {
-  investigate: ['list_files', 'read_file', 'search_text', 'set_phase'],
-  plan: ['list_files', 'read_file', 'search_text', 'set_phase'],
-  implement: ['list_files', 'read_file', 'search_text', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
-  verify: ['list_files', 'read_file', 'search_text', 'run_command', 'set_phase', 'finish'],
+  investigate: ['list_files', 'read_file', 'search_text', 'web_fetch', 'browser_text', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
+  plan: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
+  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
+  verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'verify_commands', 'run_command', 'set_phase', 'finish'],
   report: ['finish'],
 };

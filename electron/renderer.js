@@ -69,7 +69,8 @@ async function init() {
   $('blacklist').value = config.permissions.blacklist.join(', ');
   renderPerms();
   renderHistory();
-  addMsg('Kinomi v0.1。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。', 'sys');
+  renderReminders();
+  addMsg('Kinomi v0.2。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -146,5 +147,24 @@ window.kinomi.onApprovalRequest((req) => {
   div.querySelector('.yes').onclick = () => answer(true);
   div.querySelector('.no').onclick = () => answer(false);
 });
+
+async function renderReminders() {
+  const items = await window.kinomi.listReminders();
+  $('reminders').innerHTML = items.filter((r) => !r.done).slice(0, 10).map((r) => `<div class="task">
+    <div class="t">${escapeHtml(r.title)}</div>
+    <div class="m">${new Date(r.dueAt).toLocaleString('ja-JP')}${r.repeat && r.repeat !== 'none' ? ' / 繰り返し' : ''}</div>
+    <button class="ghost" data-complete="${r.id}" style="margin-top:6px;padding:4px 14px">完了</button>
+  </div>`).join('') || '<div class="task"><div class="m">リマインドはありません</div></div>';
+  document.querySelectorAll('[data-complete]').forEach((b) => {
+    b.onclick = async () => { await window.kinomi.completeReminder(b.dataset.complete); renderReminders(); };
+  });
+}
+$('reminderAdd').onclick = async () => {
+  const text = $('reminderText').value.trim();
+  if (!text) return;
+  await window.kinomi.addReminder(text);
+  $('reminderText').value = '';
+  renderReminders();
+};
 
 init();
