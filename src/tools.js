@@ -8,6 +8,7 @@ import { readXlsx, sheetsToChecklist } from './excel.js';
 import { getStatus, getDiffSummary } from './git.js';
 import { detectVerifyCommands } from './verify.js';
 import { getPageText } from './cdp.js';
+import { createGuiClient } from './gui.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
 const MAX_READ_BYTES = 200_000;
@@ -154,6 +155,29 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       const [status, summary] = await Promise.all([getStatus(root), getDiffSummary(root)]);
       return { ok: true, output: `${JSON.stringify(status, null, 2)}\n${summary.text || ''}` };
     },
+    async gui_foreground() {
+      return { ok: true, output: JSON.stringify(await gui().foreground()) };
+    },
+    async gui_screenshot() {
+      const shot = await gui().screenshot();
+      const dir = path.join(root, '.kinomi');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `screenshot-${Date.now()}.png`);
+      fs.writeFileSync(file, Buffer.from(shot.pngBase64 || shot.base64 || '', 'base64'));
+      return { ok: true, output: `スクリーンショットを保存: ${path.relative(root, file)} (${shot.width || '?'}x${shot.height || '?'})` };
+    },
+    async gui_click({ x, y, expectTitle } = {}) {
+      await gui().click({ x, y, expectTitle });
+      return { ok: true, output: `クリック (${x}, ${y})` };
+    },
+    async gui_type({ text, expectTitle } = {}) {
+      await gui().type({ text, expectTitle });
+      return { ok: true, output: `${String(text).length}文字を入力` };
+    },
+    async gui_key({ keys, expectTitle } = {}) {
+      await gui().key({ keys, expectTitle });
+      return { ok: true, output: `キー送信: ${keys.join('+')}` };
+    },
     verify_commands() {
       const cmds = detectVerifyCommands(root);
       return { ok: true, output: cmds.length ? cmds.map((c) => `${c.command} (${c.kind})`).join('\n') : '検証コマンドを検出できませんでした' };
@@ -241,6 +265,11 @@ export const TOOL_DEFS = {
   excel_read: { type: 'function', function: { name: 'excel_read', description: 'Excel設計書(.xlsx)を読み、シート・セル単位の仕様チェックリストとして返す', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
   git_status: { type: 'function', function: { name: 'git_status', description: 'gitの状態とdiff要約を取得する', parameters: { type: 'object', properties: {} } } },
   verify_commands: { type: 'function', function: { name: 'verify_commands', description: 'ワークスペースの検証コマンド候補（テスト/ビルド等）を検出する', parameters: { type: 'object', properties: {} } } },
+  gui_foreground: { type: 'function', function: { name: 'gui_foreground', description: '前面ウィンドウのタイトル等を取得する。GUI操作前に必ず確認', parameters: { type: 'object', properties: {} } } },
+  gui_screenshot: { type: 'function', function: { name: 'gui_screenshot', description: '画面スクリーンショットを撮ってワークスペースに保存する', parameters: { type: 'object', properties: {} } } },
+  gui_click: { type: 'function', function: { name: 'gui_click', description: '指定座標をクリック。expectTitleで前面ウィンドウを照合し不一致なら入力しない', parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, expectTitle: { type: 'string' } }, required: ['x', 'y'] } } },
+  gui_type: { type: 'function', function: { name: 'gui_type', description: 'テキストを入力する。expectTitleで前面照合', parameters: { type: 'object', properties: { text: { type: 'string' }, expectTitle: { type: 'string' } }, required: ['text'] } } },
+  gui_key: { type: 'function', function: { name: 'gui_key', description: 'キー送信。例 keys=["ctrl","s"]。expectTitleで前面照合', parameters: { type: 'object', properties: { keys: { type: 'array', items: { type: 'string' } }, expectTitle: { type: 'string' } }, required: ['keys'] } } },
   set_phase: {
     type: 'function',
     function: {
@@ -277,7 +306,7 @@ export const TOOL_DEFS = {
 export const PHASE_TOOLS = {
   investigate: ['list_files', 'read_file', 'search_text', 'web_fetch', 'browser_text', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
   plan: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
-  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
-  verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'verify_commands', 'run_command', 'set_phase', 'finish'],
+  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'gui_foreground', 'gui_screenshot', 'gui_click', 'gui_type', 'gui_key', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
+  verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'gui_foreground', 'gui_screenshot', 'verify_commands', 'run_command', 'set_phase', 'finish'],
   report: ['finish'],
 };
