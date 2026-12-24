@@ -6,7 +6,7 @@
 いきなりコードを書くのではなく、ファイルを確認し、計画を立て、実装し、
 コマンドやGUIで動作確認まで完了させて納品するエージェントを、自宅で実用的に使える形にします。
 
-> **状態: v0.7 実装済み（2026-12-25、段階計画v0.1〜v0.5＋v0.6/v0.7完了）**
+> **状態: v0.8 実装済み（2026-12-25、段階計画v0.1〜v0.5＋v0.6〜v0.8完了）**
 > Windowsアプリ（調査→計画→実装→検証→納品、コマンド権限、承認プロンプト）に加え、gitチェックポイント、GitHub連携、ウェブフック、リマインド、Excel設計書読み取り、Web参照、CDP検証に加え、GUI代理操作、マクロ、Chrome拡張に加え、Dockerサーバー、Android/ブラウザ遠隔操作、長期記憶、音声指示アダプタ、夜間無人実行（タスクキュー＋切り上げ報告）が入っています。
 
 ## 使い方
@@ -61,6 +61,7 @@ npm test
 - GitHub Issue作成・コメント、PR一覧/詳細/レビュー投稿/行コメント/マージ
 - マージ競合解決支援（競合一覧、ours/theirs/base構造化読み取り、解決書き込み、ours/theirs採用）
 - 完了アラーム（寝ていても気づけるよう、Windowsはネイティブヘルパーで音量最大化＋Beep、Androidはアラームストリーム最大音量＋振動。設定 `alarm: {enabled, seconds, maxVolume}`）
+- Google連携（Gmail/Calendar読み取り、定期確認ポーラー、朝ダイジェスト。手続きは [docs/google-setup.md](docs/google-setup.md)。CLI: `google-auth` / `google-check` / `google-watch`）
 
 ```bash
 node src/cli.js queue-add "タスク内容" --workspace ./myrepo

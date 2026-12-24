@@ -10,6 +10,8 @@ import { buildHandoverReport, summarizeQueueRun } from './report.js';
 import { fireWebhooks } from './webhook.js';
 import { getDiff } from './git.js';
 import { reviewDiff, formatReview } from './review.js';
+import { connectGoogle, googleDigest, startGoogleWatch, isGoogleConnected } from './google-service.js';
+import { exec } from 'node:child_process';
 import { runTask } from './agent.js';
 
 function parseArgs(argv) {
@@ -34,7 +36,7 @@ function parseArgs(argv) {
 }
 
 const argv = process.argv.slice(2);
-const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review'].includes(argv[0]) ? argv.shift() : null;
+const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch'].includes(argv[0]) ? argv.shift() : null;
 const opts = parseArgs(argv);
 const config = loadConfig();
 const queueFile = path.join(path.dirname(configPath()), 'queue.json');
@@ -61,7 +63,7 @@ const llm = {
   apiKey: opts.apiKey || config.llm.apiKey,
   model: opts.model || config.llm.model,
 };
-if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review') {
+if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review' && !subcommand?.startsWith('google-')) {
   console.error('使い方: node src/cli.js "タスク内容" [--workspace DIR] [--model NAME] [--base-url URL]');
   console.error('       node src/cli.js queue-add "タスク内容" / queue-list / queue-run [--yes]');
   process.exit(1);
@@ -80,6 +82,37 @@ async function requestApproval({ command, reasons }) {
   return /^y(es)?$/i.test(answer.trim());
 }
 
+const configDir = path.dirname(configPath());
+if (subcommand === 'google-auth') {
+  const openUrl = (url) => {
+    console.log(`ブラウザで開いてください:\n${url}`);
+    const cmd = process.platform === 'win32' ? `start "" "${url}"`
+      : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+    exec(cmd);
+  };
+  await connectGoogle({ config, configDir, openUrl });
+  console.log('Google連携完了');
+  process.exit(0);
+}
+if (subcommand === 'google-check') {
+  console.log(await googleDigest({ config, configDir }));
+  process.exit(0);
+}
+if (subcommand === 'google-watch') {
+  if (!isGoogleConnected(configDir)) { console.error('Google未連携です。先に google-auth を実行してください'); process.exit(1); }
+  console.log(`Google定期確認を開始（${config.google.intervalMinutes}分ごと）。Ctrl+Cで終了`);
+  startGoogleWatch({
+    config, configDir,
+    onEvent: async (e) => {
+      console.log(`[${e.type}]`, JSON.stringify(e.items || e.error?.message || '').slice(0, 300));
+      if (config.webhooks.length && e.type !== 'error') {
+        await fireWebhooks(config.webhooks, e.type, { summary: JSON.stringify(e.items).slice(0, 500) },
+          { settings: config.webhookPermissions }).catch(() => {});
+      }
+    },
+  });
+  await new Promise(() => {});
+}
 if (subcommand === 'review') {
   const diff = await getDiff(workspace);
   if (!diff.trim()) { console.log('diffがありません'); process.exit(0); }

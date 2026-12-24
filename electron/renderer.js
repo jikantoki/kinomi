@@ -74,7 +74,7 @@ async function init() {
   renderPerms();
   renderHistory();
   renderReminders();
-  addMsg('Kinomi v0.7。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。', 'sys');
+  addMsg('Kinomi v0.8。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。', 'sys');
 }
 
 $('pick').onclick = async () => {
