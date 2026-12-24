@@ -96,3 +96,23 @@ Kinomi側でも、クォータエラーはその旨が分かるメッセージ�
 | `redirect_uri_mismatch` | クライアントの種類がデスクトップアプリ以外（Webアプリ等）になっています。作り直してください |
 | 403でAPIが使えない | Gmail API / Calendar API の有効化漏れ、または別プロジェクトの認証情報を使っています |
 | 警告画面で先に進めない | 「詳細」を開くと下部に移動リンクが出ます。Testingの場合はテストユーザーに自分のアドレスを登録してください（本番公開が推奨） |
+
+## Workspace操作（Drive / Sheets / Docs / Slides）
+
+スプレッドシート・ドキュメント・プレゼンテーションの操作とDrive全体の権利が要る場合は、
+追加スコープで再認可します。
+
+```bash
+node src/cli.js google-auth --workspace
+```
+
+- 追加されるスコープ: `drive`（Drive全体）、`spreadsheets`、`documents`、`presentations`
+- `drive` は強い権限です。**非公開ファイルも、そのアカウントに閲覧・編集権限がある範囲で**
+  読み書きできます。逆に、共有されていない他人のファイルは見えません
+- 既存の読み取り専用認可（Gmail/Calendar）のままでは使えません。再認可が必要です
+- Google Cloud側で Drive API / Sheets API / Docs API / Slides API の有効化も必要です
+- 変換ダウンロード: `node src/cli.js google-download <fileId> --office` で
+  スプレッドシート→Excel(.xlsx)、ドキュメント→Word(.docx)、
+  プレゼンテーション→PowerPoint(.pptx)。`--pdf` でPDF変換もできます
+- 一覧・検索: `node src/cli.js google-drive-list [検索語]`
+- シート読み取り: `node src/cli.js google-sheet-read <id> <range>`

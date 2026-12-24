@@ -7,6 +7,7 @@ import { createReminderStore, parseReminderText } from '../src/reminders.js';
 import { runTask } from '../src/agent.js';
 import { createGuiClient } from '../src/gui.js';
 import { listUploads, saveUpload } from '../src/uploads.js';
+import { createWorkfolderStore, normalizeFolderPath } from '../src/workfolders.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
@@ -122,20 +123,53 @@ ipcMain.handle('reminders:add', (_e, text) => {
   return reminderStore().add(parsed);
 });
 ipcMain.handle('reminders:complete', (_e, id) => reminderStore().complete(id));
-ipcMain.handle('workspace:pick', async () => {
-  const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+const workfolderStore = () => createWorkfolderStore(
+  path.join(path.dirname(configPath()), 'workfolders.json'),
+);
+
+async function requireWorkfolder(folder) {
+  const normalized = normalizeFolderPath(folder);
+  if (!normalized) throw new Error('ワークフォルダが未設定です');
+  let stat;
+  try {
+    stat = await fs.stat(normalized);
+  } catch {
+    throw new Error(`ワークフォルダが存在しません: ${normalized}`);
+  }
+  if (!stat.isDirectory()) throw new Error(`ワークフォルダがフォルダではありません: ${normalized}`);
+  return normalized;
+}
+
+ipcMain.handle('workspace:pick', async (_e, defaultPath) => {
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: defaultPath ? normalizeFolderPath(defaultPath) : undefined,
+  });
   return result.canceled ? null : result.filePaths[0];
 });
-ipcMain.handle('uploads:list', async () => {
-  const config = loadConfig();
-  return config.workspace ? listUploads({ workspace: config.workspace }) : [];
+ipcMain.handle('workfolders:list', () => ({
+  ...workfolderStore().list(),
+  defaultWorkspace: loadConfig().workspace || '',
+}));
+ipcMain.handle('workfolders:info', (_e, folder) => workfolderStore().info(folder));
+ipcMain.handle('workfolders:remember', (_e, folder) => workfolderStore().remember(folder));
+ipcMain.handle('workfolders:toggle-favorite', (_e, folder) => workfolderStore().toggleFavorite(folder));
+ipcMain.handle('workfolders:remove-recent', (_e, folder) => workfolderStore().removeRecent(folder));
+ipcMain.handle('workfolders:create', async (_e, { parent, name } = {}) => {
+  const parentPath = await requireWorkfolder(parent);
+  return workfolderStore().create(parentPath, name);
 });
-ipcMain.handle('desktop:capture', async () => captureDesktop(loadConfig().workspace));
-ipcMain.handle('desktop:screenshots', async () => {
-  const config = loadConfig();
-  return config.workspace ? listScreenshots(config.workspace) : [];
+const folderArg = (folder) => normalizeFolderPath(folder) || loadConfig().workspace;
+ipcMain.handle('uploads:list', async (_e, folder) => {
+  const workspace = folderArg(folder);
+  return workspace ? listUploads({ workspace }) : [];
 });
-ipcMain.handle('desktop:screenshot:read', async (_e, name) => readScreenshot(loadConfig().workspace, name));
+ipcMain.handle('desktop:capture', async (_e, folder) => captureDesktop(folderArg(folder)));
+ipcMain.handle('desktop:screenshots', async (_e, folder) => {
+  const workspace = folderArg(folder);
+  return workspace ? listScreenshots(workspace) : [];
+});
+ipcMain.handle('desktop:screenshot:read', async (_e, name, folder) => readScreenshot(folderArg(folder), name));
 
 ipcMain.handle('approval:answer', (_e, { id, approved }) => {
   const resolve = pendingApprovals.get(id);
@@ -148,11 +182,13 @@ ipcMain.handle('approval:answer', (_e, { id, approved }) => {
 
 ipcMain.handle('task:start', async (_e, payload) => {
   const config = loadConfig();
-  if (!config.workspace) throw new Error('ワークスペースが未設定です');
   if (!config.llm.model) throw new Error('モデル名が未設定です');
 
   // 旧形式（指示文だけの文字列）も受け付ける。
   const request = typeof payload === 'string' ? { instruction: payload } : (payload || {});
+  // タスクごとのワークフォルダ指定。無ければ設定の既定を使う（既定は書き換えない）。
+  const workspace = await requireWorkfolder(request.workspace || config.workspace);
+  workfolderStore().remember(workspace);
   const attachmentsInput = Array.isArray(request.attachments) ? request.attachments : [];
   if (attachmentsInput.length > MAX_ATTACHMENTS) {
     throw new Error(`添付画像は${MAX_ATTACHMENTS}枚までです`);
@@ -161,7 +197,7 @@ ipcMain.handle('task:start', async (_e, payload) => {
   const attachments = [];
   for (const item of attachmentsInput) {
     attachments.push(await saveUpload({
-      workspace: config.workspace,
+      workspace,
       name: item?.name || 'image.png',
       mime: item?.mime || '',
       dataBase64: item?.dataBase64 || item?.dataUrl || '',
@@ -179,7 +215,7 @@ ipcMain.handle('task:start', async (_e, payload) => {
 
   const state = await runTask({
     instruction,
-    workspace: config.workspace,
+    workspace,
     llm: config.llm,
     permissionSettings: config.permissions,
     webhooks: config.webhooks,
@@ -198,11 +234,13 @@ ipcMain.handle('task:start', async (_e, payload) => {
     onEvent: (event) => {
       // 将来vision対応モデルへimage_url化できるよう、パスとMIMEをタスク状態へ残す。
       event.state.attachments = attachments;
+      event.state.workspace = workspace;
       saveTask(event.state);
       win.webContents.send('task:event', event);
     },
   });
   state.attachments = attachments;
+  state.workspace = workspace;
   saveTask(state);
   return state;
 });

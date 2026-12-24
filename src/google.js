@@ -27,7 +27,22 @@ export const GOOGLE_SCOPES = {
   // 以下は任意。必要になったときだけ追加する（同意画面で追加の許可が要る）。
   gmailSend: 'https://www.googleapis.com/auth/gmail.send',
   calendarEvents: 'https://www.googleapis.com/auth/calendar.events',
+  // Workspace操作（Drive全体＝非公開ファイルもアカウント権限の範囲で閲覧編集可）
+  drive: 'https://www.googleapis.com/auth/drive',
+  spreadsheets: 'https://www.googleapis.com/auth/spreadsheets',
+  documents: 'https://www.googleapis.com/auth/documents',
+  presentations: 'https://www.googleapis.com/auth/presentations',
 };
+
+// Workspace用スコープセット（既定の読み取り専用＋Drive/Sheets/Docs/Slides）
+export const WORKSPACE_GOOGLE_SCOPES = [
+  GOOGLE_SCOPES.gmailReadonly,
+  GOOGLE_SCOPES.calendarReadonly,
+  GOOGLE_SCOPES.drive,
+  GOOGLE_SCOPES.spreadsheets,
+  GOOGLE_SCOPES.documents,
+  GOOGLE_SCOPES.presentations,
+];
 
 export const DEFAULT_GOOGLE_SCOPES = [
   GOOGLE_SCOPES.gmailReadonly,

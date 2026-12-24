@@ -58,14 +58,54 @@
   .capture-actions input{width:auto}
   #capturePreview{width:100%;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:#fff;display:none}
   #captureMeta{font-size:12px;color:var(--sub);margin-top:5px;word-break:break-all}
+  .folder-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+  .folder-bar .cur{font-weight:700;word-break:break-all}
+  .folder-bar .status{font-size:12px;color:var(--sub)}
+  .folder-bar .status.warn{color:var(--red);font-weight:700}
+  .folder-bar button{padding:5px 12px;font-size:12.5px}
+  .folder-panel{border:1px solid var(--line);border-radius:12px;background:#fff;padding:10px 12px;margin-bottom:8px;display:none}
+  .folder-panel.open{display:block}
+  .folder-panel h6{margin:8px 0 5px;font-size:11px;letter-spacing:.14em;color:var(--sub)}
+  .folder-panel h6:first-child{margin-top:0}
+  .folder-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;font-size:13px}
+  .folder-item:hover{background:var(--green-l)}
+  .folder-item .path{flex:1;word-break:break-all;cursor:pointer}
+  .folder-item.missing{color:#a8b0a4}
+  .folder-item.missing .path{cursor:default;text-decoration:line-through}
+  .folder-item button{padding:2px 9px;font-size:12px}
+  .folder-item .star{color:var(--amber);font-weight:700}
+  .folder-new{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .folder-new input{flex:1;min-width:160px}
+  .folder-new .parent{font-size:12px;color:var(--sub);word-break:break-all}
 </style>
 </head>
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.11</small></div>
+    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.12</small></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
+      <div class="folder-bar">
+        <span>📁</span>
+        <span class="cur" id="taskFolder" title="">ワークフォルダ未設定</span>
+        <span class="status" id="taskFolderStatus"></span>
+        <button class="ghost" id="folderPick" type="button">変更</button>
+        <button class="ghost" id="folderListToggle" type="button">最近／お気に入り</button>
+        <button class="ghost" id="folderFavorite" type="button" title="お気に入り登録／解除">☆</button>
+        <button class="ghost" id="folderResetDefault" type="button" style="display:none">既定に戻す</button>
+      </div>
+      <div class="folder-panel" id="folderPanel">
+        <h6>お気に入り</h6>
+        <div id="favoriteFolders"></div>
+        <h6>最近使ったフォルダ</h6>
+        <div id="recentFolders"></div>
+        <h6>新規フォルダを作成して指定</h6>
+        <div class="folder-new">
+          <span class="parent" id="newFolderParent"></span>
+          <input id="newFolderName" placeholder="新しいフォルダ名">
+          <button class="ghost" id="folderCreate" type="button">作成して指定</button>
+        </div>
+      </div>
       <div id="attachments"></div>
       <div class="attach-row">
         <button class="ghost" id="attach" type="button">画像を添付</button>
@@ -101,7 +141,7 @@
     <input id="model" placeholder="例: qwen3-coder:30b">
     <label>APIキー（不要なら空）</label>
     <input id="apiKey" type="password">
-    <label>ワークスペース</label>
+    <label>ワークスペース（既定。タスクごとの指定は入力欄上の📁から）</label>
     <div class="row"><input id="workspace" placeholder="対象リポジトリのフォルダ"><button class="ghost" id="pick">選択</button></div>
     <label style="margin-top:14px">コマンド権限（項目ごと）</label>
     <div class="perm" id="perms"></div>

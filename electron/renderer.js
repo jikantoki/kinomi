@@ -11,6 +11,11 @@ let config = null;
 let running = false;
 let attachments = [];
 let captureInFlight = false;
+// このタスク用のワークフォルダ。設定の既定（config.workspace）とは別に保持する。
+let taskFolder = '';
+let workfolders = { recent: [], favorites: [] };
+let folderInfo = null;
+let folderInfoSeq = 0;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 
@@ -36,6 +41,7 @@ function renderCurrent(state) {
     <div class="t">${escapeHtml(state.instruction)}</div>
     ${phaseHtml(state.phase)}
     <div class="m">状態: ${state.status} / ステップ ${state.steps} / リトライ ${state.retries}</div>
+    ${state.workspace ? `<div class="m">ワークフォルダ: ${escapeHtml(state.workspace)}</div>` : ''}
     <div class="m">変更: ${state.changedFiles.join(', ') || 'なし'}</div>
     ${evidence}
   </div>`;
@@ -49,7 +55,7 @@ async function renderHistory() {
   const tasks = await window.kinomi.listTasks();
   $('history').innerHTML = tasks.slice(0, 10).map((t) => `<div class="task">
     <div class="t">${escapeHtml(t.instruction)}</div>
-    <div class="m">${t.status} / ${new Date(t.updatedAt).toLocaleString('ja-JP')}</div>
+    <div class="m">${t.status} / ${new Date(t.updatedAt).toLocaleString('ja-JP')}${t.workspace ? ` / 📁 ${escapeHtml(t.workspace)}` : ''}</div>
   </div>`).join('') || '<div class="task"><div class="m">まだありません</div></div>';
 }
 
@@ -76,15 +82,25 @@ async function init() {
   $('alarmMaxVolume').checked = config.alarm.maxVolume;
   $('alarmSeconds').value = config.alarm.seconds;
   renderPerms();
+  taskFolder = config.workspace || '';
+  if (taskFolder) await window.kinomi.rememberWorkfolder(taskFolder).catch(() => {});
+  await refreshWorkfolders().catch(() => {});
+  renderTaskFolder();
+  refreshFolderInfo().catch(() => {});
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.11。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。画像添付と画面キャプチャも使えます。', 'sys');
+  addMsg('Kinomi v0.12。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
-  const dir = await window.kinomi.pickWorkspace();
-  if (dir) $('workspace').value = dir;
+  const dir = await window.kinomi.pickWorkspace($('workspace').value.trim() || taskFolder);
+  if (!dir) return;
+  $('workspace').value = dir;
+  await window.kinomi.rememberWorkfolder(dir).catch(() => {});
+  await refreshWorkfolders().catch(() => {});
+  if (!taskFolder) await setTaskFolder(dir, { remember: false });
+  else renderTaskFolder();
 };
 
 async function saveConfigFromForm(showMessage = true) {
@@ -102,10 +118,164 @@ async function saveConfigFromForm(showMessage = true) {
     seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
   };
   await window.kinomi.saveConfig(config);
+  if (!taskFolder && config.workspace) await setTaskFolder(config.workspace);
+  else renderTaskFolder();
   if (showMessage) addMsg('設定を保存しました', 'sys');
 }
 $('save').onclick = () => saveConfigFromForm(true);
 
+
+function defaultFolder() {
+  return $('workspace').value.trim() || config?.workspace || '';
+}
+
+function isFavoriteFolder(folder) {
+  return workfolders.favorites.some((f) => f.path === folder);
+}
+
+function renderTaskFolder() {
+  const cur = $('taskFolder');
+  cur.textContent = taskFolder || 'ワークフォルダ未設定';
+  cur.title = taskFolder;
+  const status = $('taskFolderStatus');
+  status.classList.remove('warn');
+  if (!taskFolder) {
+    status.textContent = '「変更」からフォルダを選んでください';
+    status.classList.add('warn');
+  } else if (!folderInfo || folderInfo.path !== taskFolder) {
+    status.textContent = '状態を確認中…';
+  } else if (!folderInfo.exists) {
+    status.textContent = '⚠ フォルダが存在しません';
+    status.classList.add('warn');
+  } else if (folderInfo.isGitRepo) {
+    status.textContent = `git: ${folderInfo.branch || '(ブランチ不明)'} / `
+      + (folderInfo.dirtyCount ? `未コミット変更 ${folderInfo.dirtyCount}件` : '未コミット変更なし');
+  } else {
+    status.textContent = folderInfo.message || '';
+  }
+  const fav = taskFolder && isFavoriteFolder(taskFolder);
+  $('folderFavorite').textContent = fav ? '★' : '☆';
+  $('folderFavorite').disabled = !taskFolder;
+  $('folderResetDefault').style.display =
+    taskFolder && defaultFolder() && taskFolder !== defaultFolder() ? '' : 'none';
+  $('newFolderParent').textContent = taskFolder
+    ? `親フォルダ: ${taskFolder}`
+    : '親フォルダ: （先にワークフォルダを選んでください）';
+  $('folderCreate').disabled = !taskFolder;
+}
+
+function folderItemElement(item) {
+  const div = document.createElement('div');
+  div.className = `folder-item${item.exists && item.isDirectory ? '' : ' missing'}`;
+  const star = document.createElement('span');
+  star.className = 'star';
+  star.textContent = item.favorite ? '★' : '';
+  const label = document.createElement('span');
+  label.className = 'path';
+  label.textContent = item.path + (item.exists ? '' : '（存在しません）');
+  label.title = item.path;
+  if (item.exists && item.isDirectory) {
+    label.onclick = async () => {
+      $('folderPanel').classList.remove('open');
+      await setTaskFolder(item.path);
+    };
+  }
+  const favBtn = document.createElement('button');
+  favBtn.type = 'button';
+  favBtn.className = 'ghost';
+  favBtn.textContent = item.favorite ? '★解除' : '☆登録';
+  favBtn.onclick = async () => {
+    workfolders = await window.kinomi.toggleFavoriteWorkfolder(item.path);
+    renderFolderLists();
+    renderTaskFolder();
+  };
+  div.append(star, label, favBtn);
+  return div;
+}
+
+function renderFolderLists() {
+  const favWrap = $('favoriteFolders');
+  favWrap.innerHTML = '';
+  if (workfolders.favorites.length) {
+    workfolders.favorites.forEach((item) => favWrap.appendChild(folderItemElement(item)));
+  } else {
+    favWrap.innerHTML = '<div class="folder-item missing">お気に入りはまだありません</div>';
+  }
+  const recentWrap = $('recentFolders');
+  recentWrap.innerHTML = '';
+  if (workfolders.recent.length) {
+    workfolders.recent.forEach((item) => recentWrap.appendChild(folderItemElement(item)));
+  } else {
+    recentWrap.innerHTML = '<div class="folder-item missing">最近使ったフォルダはまだありません</div>';
+  }
+}
+
+async function refreshWorkfolders() {
+  workfolders = await window.kinomi.listWorkfolders();
+  renderFolderLists();
+  renderTaskFolder();
+  return workfolders;
+}
+
+async function refreshFolderInfo() {
+  const seq = ++folderInfoSeq;
+  if (!taskFolder) { folderInfo = null; renderTaskFolder(); return null; }
+  const info = await window.kinomi.workfolderInfo(taskFolder);
+  if (seq !== folderInfoSeq) return info; // 古い応答で上書きしない
+  folderInfo = info;
+  renderTaskFolder();
+  return info;
+}
+
+async function setTaskFolder(folder, { remember = true } = {}) {
+  taskFolder = folder || '';
+  folderInfo = null;
+  renderTaskFolder();
+  if (taskFolder && remember) {
+    await window.kinomi.rememberWorkfolder(taskFolder).catch(() => {});
+    await refreshWorkfolders().catch(() => {});
+  }
+  await refreshFolderInfo().catch(() => {});
+  refreshScreenshots().catch(() => {});
+}
+
+$('folderPick').onclick = async () => {
+  const dir = await window.kinomi.pickWorkspace(taskFolder || defaultFolder());
+  if (dir) await setTaskFolder(dir);
+};
+$('folderListToggle').onclick = async () => {
+  const panel = $('folderPanel');
+  panel.classList.toggle('open');
+  if (panel.classList.contains('open')) await refreshWorkfolders().catch(() => {});
+};
+$('folderFavorite').onclick = async () => {
+  if (!taskFolder) return;
+  workfolders = await window.kinomi.toggleFavoriteWorkfolder(taskFolder);
+  renderFolderLists();
+  renderTaskFolder();
+};
+$('folderResetDefault').onclick = async () => {
+  if (defaultFolder()) await setTaskFolder(defaultFolder());
+};
+async function createFolderFromForm() {
+  const name = $('newFolderName').value.trim();
+  if (!taskFolder || !name) return;
+  try {
+    const created = await window.kinomi.createWorkfolder(taskFolder, name);
+    workfolders = created;
+    $('newFolderName').value = '';
+    $('folderPanel').classList.remove('open');
+    renderFolderLists();
+    await setTaskFolder(created.path, { remember: false });
+    addMsg(`フォルダを作成して指定しました: ${created.path}`, 'sys');
+  } catch (err) {
+    addMsg(`フォルダ作成に失敗しました: ${err.message}`, 'sys');
+  }
+}
+$('folderCreate').onclick = createFolderFromForm;
+$('newFolderName').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); createFolderFromForm(); }
+});
 
 function renderAttachments() {
   const wrap = $('attachments');
@@ -213,7 +383,7 @@ function showCapture(shot) {
 }
 
 async function refreshScreenshots(selectName = '') {
-  const items = await window.kinomi.listScreenshots();
+  const items = await window.kinomi.listScreenshots(taskFolder);
   const select = $('screenshotList');
   const current = selectName || select.value;
   select.innerHTML = items.length
@@ -229,7 +399,7 @@ async function captureNow({ quiet = false } = {}) {
   $('captureDesktop').disabled = true;
   try {
     await saveConfigFromForm(false);
-    const shot = await window.kinomi.captureDesktop();
+    const shot = await window.kinomi.captureDesktop(taskFolder);
     showCapture(shot);
     await refreshScreenshots(shot.name);
   } catch (err) {
@@ -254,7 +424,7 @@ $('screenshotList').onchange = async (event) => {
   if (!event.target.value) return;
   try {
     await saveConfigFromForm(false);
-    showCapture(await window.kinomi.readScreenshot(event.target.value));
+    showCapture(await window.kinomi.readScreenshot(event.target.value, taskFolder));
   } catch (err) {
     addMsg(`スクリーンショットの表示に失敗しました: ${err.message}`, 'sys');
   }
@@ -266,6 +436,10 @@ setInterval(() => {
 $('send').onclick = async () => {
   const instruction = $('instruction').value.trim();
   if ((!instruction && attachments.length === 0) || running) return;
+  if (!taskFolder) {
+    addMsg('ワークフォルダが未設定です。入力欄上の📁「変更」から選んでください。', 'sys');
+    return;
+  }
   await saveConfigFromForm(false);
   const sendingAttachments = attachments;
   running = true;
@@ -275,12 +449,14 @@ $('send').onclick = async () => {
   renderAttachments();
   addMsg(
     [instruction || '添付画像を確認してください',
+      `［ワークフォルダ: ${taskFolder}］`,
       ...sendingAttachments.map((a) => `［画像: ${a.name}］`)].join('\n'),
     'me',
   );
   try {
     const state = await window.kinomi.startTask({
       instruction,
+      workspace: taskFolder,
       attachments: sendingAttachments.map((a) => ({
         name: a.name,
         mime: a.mime,
@@ -302,6 +478,8 @@ $('send').onclick = async () => {
     running = false;
     $('send').disabled = false;
     renderHistory();
+    refreshFolderInfo().catch(() => {});
+    refreshWorkfolders().catch(() => {});
   }
 };
 
@@ -315,7 +493,7 @@ window.kinomi.onTaskEvent((event) => {
         .then(async (items) => {
           if (items[0]) {
             $('screenshotList').value = items[0].name;
-            showCapture(await window.kinomi.readScreenshot(items[0].name));
+            showCapture(await window.kinomi.readScreenshot(items[0].name, taskFolder));
           }
         })
         .catch(() => {});

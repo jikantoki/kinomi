@@ -10,7 +10,7 @@ import { buildHandoverReport, summarizeQueueRun } from './report.js';
 import { fireWebhooks } from './webhook.js';
 import { getDiff } from './git.js';
 import { reviewDiff, formatReview } from './review.js';
-import { connectGoogle, googleDigest, startGoogleWatch, isGoogleConnected } from './google-service.js';
+import { connectGoogle, googleDigest, startGoogleWatch, isGoogleConnected, googleWorkspace } from './google-service.js';
 import { exec } from 'node:child_process';
 import { runTask } from './agent.js';
 
@@ -29,6 +29,10 @@ function parseArgs(argv) {
     else if (a === '--alarm-max-volume') opts.alarmMaxVolume = true;
     else if (a === '--no-alarm-max-volume') opts.alarmMaxVolume = false;
     else if (a === '--alarm-seconds') opts.alarmSeconds = Number(argv[++i]);
+    else if (a === '--workspace-google' || a === '--workspace-scope') opts.googleWorkspace = true;
+    else if (a === '--office') opts.office = true;
+    else if (a === '--pdf') opts.pdf = true;
+    else if (a === '--out') opts.out = argv[++i];
     else opts.instruction.push(a);
   }
   opts.instruction = opts.instruction.join(' ');
@@ -36,7 +40,8 @@ function parseArgs(argv) {
 }
 
 const argv = process.argv.slice(2);
-const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch'].includes(argv[0]) ? argv.shift() : null;
+const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch', 'google-drive-list', 'google-download', 'google-sheet-read'].includes(argv[0]) ? argv.shift() : null;
+if (subcommand === 'google-auth') { const i = argv.indexOf('--workspace'); if (i >= 0) argv[i] = '--workspace-scope'; }
 const opts = parseArgs(argv);
 const config = loadConfig();
 const queueFile = path.join(path.dirname(configPath()), 'queue.json');
@@ -68,7 +73,7 @@ if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review' &
   console.error('       node src/cli.js queue-add "タスク内容" / queue-list / queue-run [--yes]');
   process.exit(1);
 }
-if (!llm.model) {
+if (!llm.model && !subcommand?.startsWith('google-')) {
   console.error('モデル名が必要です（--model か設定ファイル）');
   process.exit(1);
 }
@@ -90,7 +95,7 @@ if (subcommand === 'google-auth') {
       : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
     exec(cmd);
   };
-  await connectGoogle({ config, configDir, openUrl });
+  await connectGoogle({ config, configDir, openUrl, workspace: opts.googleWorkspace });
   console.log('Google連携完了');
   process.exit(0);
 }
@@ -112,6 +117,35 @@ if (subcommand === 'google-watch') {
     },
   });
   await new Promise(() => {});
+}
+if (subcommand === 'google-drive-list') {
+  const ws = await googleWorkspace({ config, configDir });
+  const files = opts.instruction ? await ws.searchFiles({ name: opts.instruction }) : await ws.listFiles({});
+  for (const f of files) console.log(`${f.id}\t${f.mimeType}\t${f.name}`);
+  process.exit(0);
+}
+if (subcommand === 'google-download') {
+  const fileId = opts.instruction.split(' ')[0];
+  if (!fileId) { console.error('使い方: google-download <fileId> [--office|--pdf] [--out path]'); process.exit(1); }
+  const ws = await googleWorkspace({ config, configDir });
+  let data, fileName;
+  if (opts.office || opts.pdf) {
+    ({ data, fileName } = await ws.exportAsOffice({ id: fileId, format: opts.pdf ? 'pdf' : undefined }));
+  } else {
+    const meta = await ws.getFile({ id: fileId });
+    data = await ws.downloadFile({ id: fileId }); fileName = meta.name;
+  }
+  const out = opts.out || fileName;
+  fs.writeFileSync(out, data);
+  console.log(`保存: ${out} (${data.length} bytes)`);
+  process.exit(0);
+}
+if (subcommand === 'google-sheet-read') {
+  const [id, range] = opts.instruction.split(' ');
+  if (!id || !range) { console.error('使い方: google-sheet-read <id> <range>'); process.exit(1); }
+  const ws = await googleWorkspace({ config, configDir });
+  for (const row of await ws.readValues({ id, range })) console.log(row.join('\t'));
+  process.exit(0);
 }
 if (subcommand === 'review') {
   const diff = await getDiff(workspace);
