@@ -13,9 +13,8 @@
 
 完成イメージ（画面モック）込みの設計書はこちらです。
 
-- [docs/design.html](docs/design.html) — ブラウザで開いて読むHTML形式の設計書
-
-GitHub上ではHTMLがそのまま表示されないため、ダウンロードしてブラウザで開いてください。
+- [Kinomi 設計書（GitHub Pages）](https://jikantoki.github.io/kinomi/design.html) — ブラウザでそのまま読めます
+- [docs/design.html](docs/design.html) — 設計書のソース（HTML）
 
 ## 目的
 
