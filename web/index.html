@@ -3,282 +3,201 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Kinomi Remote</title>
-<style>
-  :root { color-scheme: dark; --bg:#101418; --panel:#1a2129; --line:#2b3542; --text:#e8eef4; --muted:#93a3b3; --accent:#4cc38a; --danger:#e5534b; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
-  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
-  header h1 { font-size:20px; margin:0; }
-  header .sub { color:var(--muted); font-size:13px; }
-  main { max-width:860px; margin:0 auto; padding:16px; display:grid; gap:16px; }
-  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
-  section h2 { font-size:15px; margin:0 0 12px; }
-  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
-  input, textarea, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d1116; color:var(--text); font:inherit; }
-  textarea { min-height:84px; resize:vertical; }
-  button { padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); font:inherit; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
-  button.danger { background:transparent; border-color:var(--danger); color:var(--danger); }
-  button:disabled { opacity:.45; cursor:default; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center; }
-  .status { font-size:13px; color:var(--muted); }
-  .status.ok { color:var(--accent); }
-  .status.err { color:var(--danger); }
-  ul.plain { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
-  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
-  .card .title { font-weight:600; }
-  .meta { color:var(--muted); font-size:12px; margin-top:2px; word-break:break-all; }
-  .approval { border-color:#8a6d2f; }
-  .countdown { color:#e8c15a; font-variant-numeric:tabular-nums; }
-  .empty { color:var(--muted); font-size:13px; }
-  label.check { display:flex; align-items:center; gap:8px; color:var(--text); font-size:14px; }
-  label.check input { width:auto; }
-  .wizard-step { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
-  .wizard-step.done { border-color:var(--accent); }
-  .wizard-step .step-head { display:flex; align-items:center; gap:8px; font-weight:600; }
-  .wizard-step p { color:var(--muted); font-size:13px; margin:8px 0 0; line-height:1.6; }
-  .progress { height:8px; border-radius:4px; background:#0d1116; border:1px solid var(--line); overflow:hidden; }
-  .progress > div { height:100%; background:var(--accent); transition:width .3s; }
-  a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); text-decoration:none; font-size:14px; }
-  pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
-  .tabs { display:flex; gap:8px; flex-wrap:wrap; }
-  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
-  .step-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
-  .step-row select { width:auto; flex:0 0 auto; }
-  .step-row input { flex:1; min-width:0; }
-  .step-row button { flex:0 0 auto; padding:8px 12px; }
-  .dropzone { border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center;
-    color:var(--muted); font-size:13px; margin-top:10px; cursor:pointer; }
-  .dropzone.dragover { border-color:var(--accent); color:var(--text); }
-  .thumbs { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
-  .thumb { position:relative; width:96px; }
-  .thumb img { width:96px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block; }
-  .thumb .name { font-size:11px; color:var(--muted); margin-top:3px; word-break:break-all; }
-  .thumb button { position:absolute; top:4px; right:4px; padding:2px 8px; font-size:12px;
-    background:rgba(13,17,22,.85); }
-  .screenshot-view { margin-top:12px; }
-  .screenshot-view img { max-width:100%; border-radius:10px; border:1px solid var(--line); display:block; }
-</style>
+<title>Kinomi — 自宅で動くAIエージェント | 自宅LLM用コーディングエージェント兼秘書</title>
+<meta name="description" content="Kinomiは自宅で動くAIエージェント。自宅のLLM（Gemma / Qwen 35B級）を使って、調査→計画→実装→検証→納品まで行うコーディングエージェント兼秘書のハーネスソフト。モデルの賢さではなく手順・検証・粘り強さで実用にします。">
+<meta name="keywords" content="Kinomi,自宅LLM,ローカルLLM,AIエージェント,コーディングエージェント,OpenAI互換API,Gemma,Qwen,自動化,マクロ,リマインド">
+<!-- 公開ドメインが決まったら canonical と og:url を絶対URLに置き換えてください -->
+<link rel="canonical" href="./">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kinomi">
+<meta property="og:title" content="Kinomi — 自宅で動くAIエージェント">
+<meta property="og:description" content="自宅のLLMで動く、コーディングエージェント兼秘書のハーネスソフト。調査→計画→実装→検証→納品まで、検証証拠なしでは完了と言いません。">
+<meta property="og:url" content="./">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Kinomi — 自宅で動くAIエージェント">
+<meta name="twitter:description" content="自宅のLLMで動く、コーディングエージェント兼秘書のハーネスソフト。">
+<link rel="stylesheet" href="landing.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kinomi",
+  "alternateName": "自宅で動くAIエージェント",
+  "description": "自宅のLLMで動く、コーディングエージェント兼秘書のハーネスソフト。調査→計画→実装→検証→納品の状態機械、コマンド権限と承認、GUI代理操作、マクロ、リマインド、夜間無人実行を備えます。",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, Android, Web",
+  "inLanguage": "ja",
+  "url": "./",
+  "sameAs": [
+    "https://github.com/jikantoki/kinomi",
+    "https://jikantoki.github.io/kinomi/design.html"
+  ],
+  "author": { "@type": "Organization", "name": "エノキ電気 / ENOKI ELECTRONICS" }
+}
+</script>
 </head>
 <body>
-<header>
-  <h1>Kinomi Remote</h1>
-  <span class="sub">ブラウザ / Android 共通の操作クライアント</span>
-  <span id="connStatus" class="status">未ログイン</span>
+<header class="site">
+  <div class="wrap">
+    <a class="logo" href="./">Kinomi</a>
+    <nav class="site" aria-label="サイト内">
+      <a href="#features">機能</a>
+      <a href="#how">使い方</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://jikantoki.github.io/kinomi/design.html">設計書</a>
+      <a href="https://github.com/jikantoki/kinomi">GitHub</a>
+      <a class="btn primary" href="app.html">チャットを開く</a>
+    </nav>
+  </div>
 </header>
+
 <main>
-  <section>
-    <h2>接続・ログイン</h2>
-    <label for="serverUrl">サーバーURL</label>
-    <input id="serverUrl" type="url" placeholder="https://kinomi.example.com" autocomplete="url">
-    <label for="username">ユーザー名</label>
-    <input id="username" autocomplete="username">
-    <label for="password">パスワード</label>
-    <input id="password" type="password" autocomplete="current-password">
-    <div class="row">
-      <button id="loginBtn" class="primary">ログイン</button>
-      <button id="logoutBtn">ログアウト</button>
-      <span id="loginStatus" class="status"></span>
-    </div>
-  </section>
-
-  <section>
-    <h2>デバイス</h2>
-    <div class="row" style="margin-top:0">
-      <button id="registerBtn">この端末を登録</button>
-      <button id="devicesBtn">一覧を更新</button>
-      <span id="deviceStatus" class="status"></span>
-    </div>
-    <ul id="deviceList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
-    <h2>タスク指示</h2>
-    <label for="targetDevice">実行デバイス</label>
-    <select id="targetDevice"></select>
-    <label for="instruction">指示</label>
-    <textarea id="instruction" placeholder="例: shutokoのビルドを通して、失敗したら原因を報告して"></textarea>
-    <label>画像添付（1枚5MBまで、PNG / JPEG / GIF / WebP）</label>
-    <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
-      ここに画像をドロップ、またはクリックして選択
-    </div>
-    <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp"
-      multiple hidden>
-    <div id="imageThumbs" class="thumbs"></div>
-    <p class="status">注意: サーバーの中継ペイロード上限は既定64KBのため、大きな画像は
-      そのままでは送れません。サーバー側で RELAY_MAX_PAYLOAD_BYTES を引き上げてください
-      （例: 10485760 で10MB）。上限を超える場合は送信前にエラー表示します。</p>
-    <div class="row">
-      <button id="sendTaskBtn" class="primary">送信</button>
-      <span id="taskStatus" class="status"></span>
-    </div>
-  </section>
-
-  <section>
-    <h2>リモート画面確認</h2>
-    <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
-      応答が無い場合は30秒でタイムアウトします。</p>
-    <div class="row" style="margin-top:8px">
-      <button id="screenshotBtn" class="primary">実行デバイスの画面を見る</button>
-      <label class="check"><input type="checkbox" id="screenshotAuto">
-        自動更新（10秒ごと）</label>
-      <span id="screenshotStatus" class="status"></span>
-    </div>
-    <div class="screenshot-view">
-      <img id="screenshotImg" alt="実行デバイスの画面" hidden>
-      <div id="screenshotMeta" class="meta"></div>
-    </div>
-    <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
-      当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
-      引き上げてください。</p>
-  </section>
-
-  <section>
-    <h2>承認要求</h2>
-    <div class="row" style="margin-top:0">
-      <button id="pollBtn">今すぐ確認</button>
-      <span class="status">ログイン中は5秒ごとに自動確認。5分で自動拒否。</span>
-    </div>
-    <ul id="approvalList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
-    <h2>ノウハウ</h2>
-    <div class="row" style="margin-top:0">
-      <button id="knowhowBtn">一覧を更新</button>
-      <span id="knowhowStatus" class="status"></span>
-    </div>
-    <ul id="knowhowList" class="plain" style="margin-top:12px"></ul>
-    <label for="khTitle">タイトル</label>
-    <input id="khTitle">
-    <label for="khBody">本文（要約・手順・失敗パターン等。生ログは載せない）</label>
-    <textarea id="khBody"></textarea>
-    <label for="khTags">タグ（カンマ区切り）</label>
-    <input id="khTags">
-    <div class="row">
-      <button id="khShareBtn" class="primary">共有する</button>
-    </div>
-  </section>
-
-  <section id="librarySection" hidden>
-    <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
-    <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
-    <div class="tabs" style="margin-top:10px">
-      <button data-lib-tab="skill" class="active">スキル</button>
-      <button data-lib-tab="pipeline">パイプライン</button>
-      <button data-lib-tab="macro">マクロ</button>
-    </div>
-    <label for="libSearch">検索</label>
-    <input id="libSearch" placeholder="名前・説明で絞り込み">
-    <div class="row">
-      <button id="libReloadBtn">一覧を更新</button>
-      <span id="libStatus" class="status"></span>
-    </div>
-    <ul id="libList" class="plain" style="margin-top:12px"></ul>
-
-    <h3 id="libFormTitle" style="font-size:14px;margin:24px 0 4px">新規作成</h3>
-    <label for="libName">名前</label>
-    <input id="libName">
-    <label for="libDescription">説明</label>
-    <input id="libDescription">
-
-    <div id="libSkillFields">
-      <label for="libPrompt">プロンプト</label>
-      <textarea id="libPrompt" style="min-height:130px"
-        placeholder="エージェントへの指示テンプレート"></textarea>
-      <label for="libTools">使うツール（カンマ区切り）</label>
-      <input id="libTools" placeholder="例: search_text, read_file, run_command">
-    </div>
-
-    <div id="libMacroFields" hidden>
-      <label for="libParams">パラメータ（カンマ区切り、ステップ内で {{名前}} として使えます）</label>
-      <input id="libParams" placeholder="例: workspace, branch">
-    </div>
-
-    <div id="libStepsFields" hidden>
-      <label>ステップ</label>
-      <div id="libSteps"></div>
-      <div class="row">
-        <button id="libAddStepBtn">ステップを追加</button>
+  <div class="wrap">
+    <section class="hero" aria-label="概要">
+      <span class="catch">自宅で動くAIエージェント</span>
+      <h1>自宅のLLMを、<br>実用になるエージェントへ。</h1>
+      <p class="lead">
+        Kinomiは、自宅のLLM（Gemma / Qwen 35B級）で動くコーディングエージェント兼秘書のハーネスソフトです。
+        いきなりコードを書くのではなく、ファイルを確認し、計画を立て、実装し、
+        コマンドやGUIで動作確認まで完了させて納品します。
+        モデルの賢さではなく、手順・検証・粘り強さで実用にすることを目指します。
+      </p>
+      <div class="cta">
+        <a class="btn primary large" href="app.html" id="heroChatBtn">チャットを開く</a>
+        <a class="btn large" href="https://jikantoki.github.io/kinomi/design.html">設計書を読む</a>
       </div>
-    </div>
+      <p class="note" id="heroNote">ブラウザ / Androidから、同一アカウントのWindows端末を遠隔操作できます。</p>
+    </section>
 
-    <div class="row">
-      <button id="libSaveBtn" class="primary">保存</button>
-      <button id="libTemplateBtn">例を入れる</button>
-      <button id="libCancelBtn" hidden>編集をやめる</button>
-      <span id="libFormStatus" class="status"></span>
-    </div>
-    <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
-  </section>
+    <section id="features" aria-label="機能紹介">
+      <h2>できること</h2>
+      <p class="sub">実装済みの機能です。実機確認が未了のものは、盛らずにその旨を書いています。</p>
+      <div class="grid">
+        <article class="card">
+          <h3>調査→計画→実装→検証→納品</h3>
+          <p>手順を状態機械で強制します。調査中は編集ツールを渡さず、「完了」は検証証拠がある時だけ言います。停滞検出で、同じ操作の繰り返しに気づいてやり方を変えます。</p>
+        </article>
+        <article class="card">
+          <h3>コマンド権限と承認</h3>
+          <p>コマンド実行・webhook・gitアクセスは項目ごとに許可 / 拒否 / 確認を選べます。確認はログイン中の全端末へ通知し、5分で自動拒否。秘密情報はLLMへ渡しません。</p>
+        </article>
+        <article class="card">
+          <h3>GUI代理操作とマクロ</h3>
+          <p>同梱Win32ヘルパーでスクリーンショット・前面確認・クリック・文字入力。前面が違う画面には入力しません。成功した手順はマクロとして保存・再生できます（実機確認は未了）。</p>
+        </article>
+        <article class="card">
+          <h3>遠隔操作と承認カード</h3>
+          <p>Android / ブラウザから同一アカウントのWindows端末へ指示し、承認要求に答え、実行デバイスの画面を確認できます。アカウントサーバーはDockerで起動します。</p>
+        </article>
+        <article class="card">
+          <h3>夜間無人実行と完了アラーム</h3>
+          <p>タスクキューを直列実行し、夜間ウィンドウ内だけ新規タスクを開始。終わったら切り上げ報告を残し、寝ていても気づけるよう大きい音で知らせます。</p>
+        </article>
+        <article class="card">
+          <h3>秘書機能とGoogle連携</h3>
+          <p>自然言語のリマインド登録、繰り返し、snooze。Gmail / カレンダーの定期確認と朝ダイジェスト、Drive / Sheets / Docs / Slidesの操作とOffice形式への変換ダウンロードにも対応します。</p>
+        </article>
+        <article class="card">
+          <h3>GitHub連携とコードレビュー</h3>
+          <p>Issue・PRの作成、レビュー投稿、マージ、CI状態の確認。LLMレビューと決定的チェックを組み合わせ、マージ競合の解決も支援します。</p>
+        </article>
+        <article class="card">
+          <h3>Excel設計書とファイル添付</h3>
+          <p>.xlsxのセル・結合・列幅・行高を読み取って仕様チェックリスト化。Office / PDF / テキスト / ソースはテキスト抽出してコンテキストへ。音声ファイルは文字起こし（言語への変換）のみで、音楽の理解・生成はできません。</p>
+        </article>
+        <article class="card">
+          <h3>長期記憶とライブラリ</h3>
+          <p>アカウント / プロジェクト / スレッドの3層で決定事項を覚え、来歴つきで置き換えます。スキル / パイプライン / マクロはユーザーごとに登録して再利用できます。</p>
+        </article>
+      </div>
+    </section>
 
-  <section>
-    <h2>アラーム</h2>
-    <label class="check"><input type="checkbox" id="alarmAuto" checked>
-      承認要求・タスク完了の通知で自動的に大きい音を鳴らす</label>
-    <div class="row">
-      <button id="alarmTestBtn">アラームテスト</button>
-      <button id="alarmStopBtn">止める</button>
-      <span id="alarmStatus" class="status"></span>
-    </div>
-    <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
-      ブラウザでは端末の音量やマナーモードは上書きできません。</p>
-  </section>
+    <section id="how" aria-label="使い方の流れ">
+      <h2>使い方の流れ</h2>
+      <p class="sub">前提は Node.js 20+ と、OpenAI互換APIで応答するLLMサーバー（Ollama / llama.cpp / LM Studio 等）です。</p>
+      <ol class="steps">
+        <li>
+          <h3>自宅LLMを用意する</h3>
+          <p>Linux機でGemma / Qwen 35B級を1モデル常駐させ、OpenAI互換APIを出します。Kinomi本体はLLM機に同居させず、Windows / Android側で動かします。</p>
+        </li>
+        <li>
+          <h3>Windowsアプリを起動して設定する</h3>
+          <p><code>npm install</code> のあと <code>npm start</code>。設定画面でLLM APIのURL・モデル名・ワークフォルダを入れて保存します。</p>
+        </li>
+        <li>
+          <h3>チャットで指示する</h3>
+          <p>「テストが落ちている原因を調べて直して」のように指示すると、調査→計画→実装→検証の順に進み、フェーズ・リトライ回数・検証証拠が見えます。</p>
+        </li>
+        <li>
+          <h3>危険な操作は承認する</h3>
+          <p>削除やpushなど確認が必要な操作は、全端末に承認カードが届きます。答えなければ5分で自動拒否されます。</p>
+        </li>
+        <li>
+          <h3>外出先からも操作する</h3>
+          <p>Dockerのアカウントサーバーを立てれば、このページの「チャットを開く」からブラウザ / Androidで指示・承認・画面確認ができます。</p>
+        </li>
+      </ol>
+    </section>
 
-  <section id="adminSection" hidden>
-    <h2>サーバー設定（管理者）</h2>
+    <section id="faq" class="faq" aria-label="よくある質問">
+      <h2>FAQ</h2>
+      <p class="sub">よくある質問です。</p>
+      <details>
+        <summary>クラウドのAIサービスと何が違うのですか？</summary>
+        <p>推論が自宅のLLMで完結するので、推論コストは電気代だけです。時間をかけて何度もリトライできることが最大の武器で、定型・反復・検証可能な作業を内製することを目指しています。難しい設計判断や最終品質は、強いモデルや人間が担う前提です。</p>
+      </details>
+      <details>
+        <summary>どんなモデルが必要ですか？</summary>
+        <p>RTX 3080 Ti / 64GBでGemma・Qwen 35B級が動く環境を想定しています。実用速度で動くなら、より賢いモデルでも構いません。モデルは1つだけ常駐させ、用途ごとに切り替えません。接続はOpenAI互換APIです。</p>
+      </details>
+      <details>
+        <summary>勝手に危険なコマンドを実行しませんか？</summary>
+        <p>コマンドは項目ごとに許可 / 拒否 / 確認を設定でき、危険なフラグや連結も判定します。確認プロンプトは全端末に届き、5分で自動拒否。秘密情報はハーネス側で保持し、LLMへ渡しません。</p>
+      </details>
+      <details>
+        <summary>「完了」と言われたら信じていいのですか？</summary>
+        <p>検証証拠（実行した検証コマンドと結果）が無い状態では完了と言わない設計です。未検証の部分は、未検証として報告します。</p>
+      </details>
+      <details>
+        <summary>スマホから使えますか？</summary>
+        <p>Androidアプリとブラウザの操作クライアントがあります。同一アカウントのWindows端末への指示、承認、画面確認、ライブラリの編集ができます。プッシュ通知は未実装で、現状はポーリング前提です。</p>
+      </details>
+      <details>
+        <summary>音声ファイルで音楽を理解・生成できますか？</summary>
+        <p>できません。wav / mp3の添付は文字起こし（言語への変換）のみ対応です。通話形式の音声指示も、認識は端末側の小型モデル、合成は軽量TTSを使う設計です。</p>
+      </details>
+    </section>
 
-    <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
-    <label class="check"><input type="checkbox" id="adminAllowSignup">
-      新規登録を許可する</label>
-    <label for="adminKnowhowMaxItem">ノウハウ1件の上限（バイト）</label>
-    <input id="adminKnowhowMaxItem" type="number" min="1" inputmode="numeric">
-    <label for="adminKnowhowMaxTotal">ノウハウ合計の上限（バイト）</label>
-    <input id="adminKnowhowMaxTotal" type="number" min="1" inputmode="numeric">
-    <label for="adminRelayRetention">リレー保持日数</label>
-    <input id="adminRelayRetention" type="number" min="1" inputmode="numeric">
-    <label for="adminRelayMax">リレー1アカウントあたり上限（件）</label>
-    <input id="adminRelayMax" type="number" min="1" inputmode="numeric">
-    <div class="row">
-      <button id="adminSaveBtn" class="primary">設定を保存</button>
-      <button id="adminReloadBtn">再読み込み</button>
-      <span id="adminSettingsStatus" class="status"></span>
+    <div class="cta-band">
+      <h2>まずはチャットを開いてみる</h2>
+      <p class="sub">ログイン済みの方は、そのまま操作画面へ進めます。</p>
+      <a class="btn primary large" href="app.html">チャットを開く</a>
     </div>
-
-    <h3 style="font-size:14px;margin:24px 0 4px">Google連携セットアップ</h3>
-    <p class="status">Gmail / カレンダーの定期確認に使う、Google Cloud側の手続きです。
-      一度だけ行えば、あとは自動で更新されます。課金は発生しません。</p>
-    <div class="row" style="margin-top:8px">
-      <div class="progress" style="flex:1"><div id="wizardProgressBar" style="width:0%"></div></div>
-      <span id="wizardProgressText" class="status"></span>
-    </div>
-    <div id="wizardSteps" style="display:grid;gap:8px;margin-top:12px"></div>
-    <label for="adminGoogleClientId">クライアントID</label>
-    <input id="adminGoogleClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
-    <label for="adminGoogleClientSecret">クライアントシークレット</label>
-    <input id="adminGoogleClientSecret" type="password" autocomplete="off"
-      placeholder="未保存">
-    <p class="status" id="adminGoogleSecretState"></p>
-    <div class="row">
-      <button id="adminGoogleSaveBtn" class="primary">Google連携を保存</button>
-      <span id="adminGoogleStatus" class="status"></span>
-    </div>
-
-    <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
-    <div class="row" style="margin-top:0">
-      <button id="adminUsersBtn">一覧を更新</button>
-      <span id="adminUsersStatus" class="status"></span>
-    </div>
-    <ul id="adminUserList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
-    <h2>ログ</h2>
-    <pre id="log" class="log"></pre>
-  </section>
+  </div>
 </main>
-<script type="module" src="alarm.js"></script>
-<script src="app.js"></script>
+
+<footer class="site">
+  <div class="wrap">
+    <span>Kinomi — 自宅で動くAIエージェント（エノキ電気 / ENOKI ELECTRONICS）</span>
+    <nav aria-label="フッター">
+      <a href="app.html">チャット</a>
+      <a href="https://jikantoki.github.io/kinomi/design.html">設計書</a>
+      <a href="https://github.com/jikantoki/kinomi">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+// ログイン済みなら「チャットを開く」を目立たせる（JSが無くてもページは読めます）
+try {
+  if (localStorage.getItem('kinomi.token')) {
+    var note = document.getElementById('heroNote');
+    if (note) note.textContent = 'ログイン済みです。そのままチャットへ進めます。';
+    var btn = document.getElementById('heroChatBtn');
+    if (btn) btn.textContent = 'チャットを開く（ログイン済み）';
+  }
+} catch (e) { /* localStorageが使えない環境では何もしない */ }
+</script>
 </body>
 </html>

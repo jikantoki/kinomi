@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kinomi サイトマップ
+  公開ドメインが決まったら、下の <loc> の相対パスを
+  絶対URL（例: https://公開ドメイン/ と https://公開ドメイン/app.html）に
+  置き換えてください。検索エンジンは絶対URLでないと読み取れません。
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>./</loc>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>./app.html</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+</urlset>

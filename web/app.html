@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kinomi Remote</title>
+<style>
+  :root { color-scheme: dark; --bg:#101418; --panel:#1a2129; --line:#2b3542; --text:#e8eef4; --muted:#93a3b3; --accent:#4cc38a; --danger:#e5534b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  header .sub { color:var(--muted); font-size:13px; }
+  main { max-width:860px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  section h2 { font-size:15px; margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d1116; color:var(--text); font:inherit; }
+  textarea { min-height:84px; resize:vertical; }
+  button { padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
+  button.danger { background:transparent; border-color:var(--danger); color:var(--danger); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  .status { font-size:13px; color:var(--muted); }
+  .status.ok { color:var(--accent); }
+  .status.err { color:var(--danger); }
+  ul.plain { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
+  .card .title { font-weight:600; }
+  .meta { color:var(--muted); font-size:12px; margin-top:2px; word-break:break-all; }
+  .approval { border-color:#8a6d2f; }
+  .countdown { color:#e8c15a; font-variant-numeric:tabular-nums; }
+  .empty { color:var(--muted); font-size:13px; }
+  label.check { display:flex; align-items:center; gap:8px; color:var(--text); font-size:14px; }
+  label.check input { width:auto; }
+  .wizard-step { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
+  .wizard-step.done { border-color:var(--accent); }
+  .wizard-step .step-head { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .wizard-step p { color:var(--muted); font-size:13px; margin:8px 0 0; line-height:1.6; }
+  .progress { height:8px; border-radius:4px; background:#0d1116; border:1px solid var(--line); overflow:hidden; }
+  .progress > div { height:100%; background:var(--accent); transition:width .3s; }
+  a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); text-decoration:none; font-size:14px; }
+  pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
+  .step-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .step-row select { width:auto; flex:0 0 auto; }
+  .step-row input { flex:1; min-width:0; }
+  .step-row button { flex:0 0 auto; padding:8px 12px; }
+  .dropzone { border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center;
+    color:var(--muted); font-size:13px; margin-top:10px; cursor:pointer; }
+  .dropzone.dragover { border-color:var(--accent); color:var(--text); }
+  .thumbs { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+  .thumb { position:relative; width:96px; }
+  .thumb img { width:96px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block; }
+  .thumb .name { font-size:11px; color:var(--muted); margin-top:3px; word-break:break-all; }
+  .thumb button { position:absolute; top:4px; right:4px; padding:2px 8px; font-size:12px;
+    background:rgba(13,17,22,.85); }
+  .screenshot-view { margin-top:12px; }
+  .screenshot-view img { max-width:100%; border-radius:10px; border:1px solid var(--line); display:block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kinomi Remote</h1>
+  <span class="sub">ブラウザ / Android 共通の操作クライアント</span>
+  <span id="connStatus" class="status">未ログイン</span>
+  <a href="index.html" style="color:var(--muted);font-size:13px">← Kinomi紹介ページへ</a>
+</header>
+<main>
+  <section>
+    <h2>接続・ログイン</h2>
+    <label for="serverUrl">サーバーURL</label>
+    <input id="serverUrl" type="url" placeholder="https://kinomi.example.com" autocomplete="url">
+    <label for="username">ユーザー名</label>
+    <input id="username" autocomplete="username">
+    <label for="password">パスワード</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <div class="row">
+      <button id="loginBtn" class="primary">ログイン</button>
+      <button id="logoutBtn">ログアウト</button>
+      <span id="loginStatus" class="status"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>デバイス</h2>
+    <div class="row" style="margin-top:0">
+      <button id="registerBtn">この端末を登録</button>
+      <button id="devicesBtn">一覧を更新</button>
+      <span id="deviceStatus" class="status"></span>
+    </div>
+    <ul id="deviceList" class="plain" style="margin-top:12px"></ul>
+  </section>
+
+  <section>
+    <h2>タスク指示</h2>
+    <label for="targetDevice">実行デバイス</label>
+    <select id="targetDevice"></select>
+    <label for="instruction">指示</label>
+    <textarea id="instruction" placeholder="例: shutokoのビルドを通して、失敗したら原因を報告して"></textarea>
+    <label>画像添付（1枚5MBまで、PNG / JPEG / GIF / WebP）</label>
+    <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
+      ここに画像をドロップ、またはクリックして選択
+    </div>
+    <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp"
+      multiple hidden>
+    <div id="imageThumbs" class="thumbs"></div>
+    <p class="status">注意: サーバーの中継ペイロード上限は既定64KBのため、大きな画像は
+      そのままでは送れません。サーバー側で RELAY_MAX_PAYLOAD_BYTES を引き上げてください
+      （例: 10485760 で10MB）。上限を超える場合は送信前にエラー表示します。</p>
+    <div class="row">
+      <button id="sendTaskBtn" class="primary">送信</button>
+      <span id="taskStatus" class="status"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>リモート画面確認</h2>
+    <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
+      応答が無い場合は30秒でタイムアウトします。</p>
+    <div class="row" style="margin-top:8px">
+      <button id="screenshotBtn" class="primary">実行デバイスの画面を見る</button>
+      <label class="check"><input type="checkbox" id="screenshotAuto">
+        自動更新（10秒ごと）</label>
+      <span id="screenshotStatus" class="status"></span>
+    </div>
+    <div class="screenshot-view">
+      <img id="screenshotImg" alt="実行デバイスの画面" hidden>
+      <div id="screenshotMeta" class="meta"></div>
+    </div>
+    <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
+      当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
+      引き上げてください。</p>
+  </section>
+
+  <section>
+    <h2>承認要求</h2>
+    <div class="row" style="margin-top:0">
+      <button id="pollBtn">今すぐ確認</button>
+      <span class="status">ログイン中は5秒ごとに自動確認。5分で自動拒否。</span>
+    </div>
+    <ul id="approvalList" class="plain" style="margin-top:12px"></ul>
+  </section>
+
+  <section>
+    <h2>ノウハウ</h2>
+    <div class="row" style="margin-top:0">
+      <button id="knowhowBtn">一覧を更新</button>
+      <span id="knowhowStatus" class="status"></span>
+    </div>
+    <ul id="knowhowList" class="plain" style="margin-top:12px"></ul>
+    <label for="khTitle">タイトル</label>
+    <input id="khTitle">
+    <label for="khBody">本文（要約・手順・失敗パターン等。生ログは載せない）</label>
+    <textarea id="khBody"></textarea>
+    <label for="khTags">タグ（カンマ区切り）</label>
+    <input id="khTags">
+    <div class="row">
+      <button id="khShareBtn" class="primary">共有する</button>
+    </div>
+  </section>
+
+  <section id="librarySection" hidden>
+    <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
+    <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
+    <div class="tabs" style="margin-top:10px">
+      <button data-lib-tab="skill" class="active">スキル</button>
+      <button data-lib-tab="pipeline">パイプライン</button>
+      <button data-lib-tab="macro">マクロ</button>
+    </div>
+    <label for="libSearch">検索</label>
+    <input id="libSearch" placeholder="名前・説明で絞り込み">
+    <div class="row">
+      <button id="libReloadBtn">一覧を更新</button>
+      <span id="libStatus" class="status"></span>
+    </div>
+    <ul id="libList" class="plain" style="margin-top:12px"></ul>
+
+    <h3 id="libFormTitle" style="font-size:14px;margin:24px 0 4px">新規作成</h3>
+    <label for="libName">名前</label>
+    <input id="libName">
+    <label for="libDescription">説明</label>
+    <input id="libDescription">
+
+    <div id="libSkillFields">
+      <label for="libPrompt">プロンプト</label>
+      <textarea id="libPrompt" style="min-height:130px"
+        placeholder="エージェントへの指示テンプレート"></textarea>
+      <label for="libTools">使うツール（カンマ区切り）</label>
+      <input id="libTools" placeholder="例: search_text, read_file, run_command">
+    </div>
+
+    <div id="libMacroFields" hidden>
+      <label for="libParams">パラメータ（カンマ区切り、ステップ内で {{名前}} として使えます）</label>
+      <input id="libParams" placeholder="例: workspace, branch">
+    </div>
+
+    <div id="libStepsFields" hidden>
+      <label>ステップ</label>
+      <div id="libSteps"></div>
+      <div class="row">
+        <button id="libAddStepBtn">ステップを追加</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="libSaveBtn" class="primary">保存</button>
+      <button id="libTemplateBtn">例を入れる</button>
+      <button id="libCancelBtn" hidden>編集をやめる</button>
+      <span id="libFormStatus" class="status"></span>
+    </div>
+    <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
+  </section>
+
+  <section>
+    <h2>アラーム</h2>
+    <label class="check"><input type="checkbox" id="alarmAuto" checked>
+      承認要求・タスク完了の通知で自動的に大きい音を鳴らす</label>
+    <div class="row">
+      <button id="alarmTestBtn">アラームテスト</button>
+      <button id="alarmStopBtn">止める</button>
+      <span id="alarmStatus" class="status"></span>
+    </div>
+    <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
+      ブラウザでは端末の音量やマナーモードは上書きできません。</p>
+  </section>
+
+  <section id="adminSection" hidden>
+    <h2>サーバー設定（管理者）</h2>
+
+    <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
+    <label class="check"><input type="checkbox" id="adminAllowSignup">
+      新規登録を許可する</label>
+    <label for="adminKnowhowMaxItem">ノウハウ1件の上限（バイト）</label>
+    <input id="adminKnowhowMaxItem" type="number" min="1" inputmode="numeric">
+    <label for="adminKnowhowMaxTotal">ノウハウ合計の上限（バイト）</label>
+    <input id="adminKnowhowMaxTotal" type="number" min="1" inputmode="numeric">
+    <label for="adminRelayRetention">リレー保持日数</label>
+    <input id="adminRelayRetention" type="number" min="1" inputmode="numeric">
+    <label for="adminRelayMax">リレー1アカウントあたり上限（件）</label>
+    <input id="adminRelayMax" type="number" min="1" inputmode="numeric">
+    <div class="row">
+      <button id="adminSaveBtn" class="primary">設定を保存</button>
+      <button id="adminReloadBtn">再読み込み</button>
+      <span id="adminSettingsStatus" class="status"></span>
+    </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">Google連携セットアップ</h3>
+    <p class="status">Gmail / カレンダーの定期確認に使う、Google Cloud側の手続きです。
+      一度だけ行えば、あとは自動で更新されます。課金は発生しません。</p>
+    <div class="row" style="margin-top:8px">
+      <div class="progress" style="flex:1"><div id="wizardProgressBar" style="width:0%"></div></div>
+      <span id="wizardProgressText" class="status"></span>
+    </div>
+    <div id="wizardSteps" style="display:grid;gap:8px;margin-top:12px"></div>
+    <label for="adminGoogleClientId">クライアントID</label>
+    <input id="adminGoogleClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+    <label for="adminGoogleClientSecret">クライアントシークレット</label>
+    <input id="adminGoogleClientSecret" type="password" autocomplete="off"
+      placeholder="未保存">
+    <p class="status" id="adminGoogleSecretState"></p>
+    <div class="row">
+      <button id="adminGoogleSaveBtn" class="primary">Google連携を保存</button>
+      <span id="adminGoogleStatus" class="status"></span>
+    </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
+    <div class="row" style="margin-top:0">
+      <button id="adminUsersBtn">一覧を更新</button>
+      <span id="adminUsersStatus" class="status"></span>
+    </div>
+    <ul id="adminUserList" class="plain" style="margin-top:12px"></ul>
+  </section>
+
+  <section>
+    <h2>ログ</h2>
+    <pre id="log" class="log"></pre>
+  </section>
+</main>
+<script type="module" src="alarm.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
