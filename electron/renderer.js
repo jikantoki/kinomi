@@ -67,6 +67,10 @@ async function init() {
   $('workspace').value = config.workspace;
   $('whitelist').value = config.permissions.whitelist.join(', ');
   $('blacklist').value = config.permissions.blacklist.join(', ');
+  config.alarm = { enabled: true, seconds: 15, maxVolume: true, ...(config.alarm || {}) };
+  $('alarmEnabled').checked = config.alarm.enabled;
+  $('alarmMaxVolume').checked = config.alarm.maxVolume;
+  $('alarmSeconds').value = config.alarm.seconds;
   renderPerms();
   renderHistory();
   renderReminders();
@@ -87,6 +91,11 @@ $('save').onclick = async () => {
   const split = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
   config.permissions.whitelist = split($('whitelist').value);
   config.permissions.blacklist = split($('blacklist').value);
+  config.alarm = {
+    enabled: $('alarmEnabled').checked,
+    maxVolume: $('alarmMaxVolume').checked,
+    seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
+  };
   await window.kinomi.saveConfig(config);
   addMsg('設定を保存しました', 'sys');
 };

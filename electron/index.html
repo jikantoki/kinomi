@@ -73,6 +73,12 @@
     <input id="whitelist" placeholder="例: npm, git">
     <label>ブラックリスト（カンマ区切り）</label>
     <input id="blacklist" placeholder="例: rm, shutdown">
+    <label>完了アラーム</label>
+    <div class="row" style="align-items:center;gap:8px">
+      <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="alarmEnabled" style="width:auto">鳴らす</label>
+      <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="alarmMaxVolume" style="width:auto">音量を最大にしてから</label>
+      <input id="alarmSeconds" type="number" min="1" max="600" style="width:70px" title="秒数">秒
+    </div>
     <button id="save" style="width:100%;padding:10px 0;margin-top:16px">設定を保存</button>
     <h5>リマインド</h5>
     <div class="row"><input id="reminderText" placeholder="例: 明日9時に免許更新"><button class="ghost" id="reminderAdd">追加</button></div>

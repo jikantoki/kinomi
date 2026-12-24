@@ -22,6 +22,11 @@ function parseArgs(argv) {
     else if (a === '--api-key') opts.apiKey = argv[++i];
     else if (a === '--max-steps') opts.maxSteps = Number(argv[++i]);
     else if (a === '--yes') opts.yes = true;
+    else if (a === '--alarm') opts.alarm = true;
+    else if (a === '--no-alarm') opts.alarm = false;
+    else if (a === '--alarm-max-volume') opts.alarmMaxVolume = true;
+    else if (a === '--no-alarm-max-volume') opts.alarmMaxVolume = false;
+    else if (a === '--alarm-seconds') opts.alarmSeconds = Number(argv[++i]);
     else opts.instruction.push(a);
   }
   opts.instruction = opts.instruction.join(' ');
@@ -33,6 +38,10 @@ const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review'].includes(a
 const opts = parseArgs(argv);
 const config = loadConfig();
 const queueFile = path.join(path.dirname(configPath()), 'queue.json');
+config.alarm = { enabled: true, seconds: 15, maxVolume: true, ...(config.alarm || {}) };
+if (opts.alarm !== undefined) config.alarm.enabled = opts.alarm;
+if (opts.alarmMaxVolume !== undefined) config.alarm.maxVolume = opts.alarmMaxVolume;
+if (opts.alarmSeconds) config.alarm.seconds = opts.alarmSeconds;
 
 if (subcommand === 'queue-add') {
   if (!opts.instruction) { console.error('使い方: node src/cli.js queue-add "タスク内容" [--workspace DIR]'); process.exit(1); }
