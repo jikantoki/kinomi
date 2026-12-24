@@ -42,6 +42,12 @@
   .progress > div { height:100%; background:var(--accent); transition:width .3s; }
   a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); text-decoration:none; font-size:14px; }
   pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
+  .step-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .step-row select { width:auto; flex:0 0 auto; }
+  .step-row input { flex:1; min-width:0; }
+  .step-row button { flex:0 0 auto; padding:8px 12px; }
 </style>
 </head>
 <body>
@@ -113,6 +119,58 @@
     <div class="row">
       <button id="khShareBtn" class="primary">共有する</button>
     </div>
+  </section>
+
+  <section id="librarySection" hidden>
+    <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
+    <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
+    <div class="tabs" style="margin-top:10px">
+      <button data-lib-tab="skill" class="active">スキル</button>
+      <button data-lib-tab="pipeline">パイプライン</button>
+      <button data-lib-tab="macro">マクロ</button>
+    </div>
+    <label for="libSearch">検索</label>
+    <input id="libSearch" placeholder="名前・説明で絞り込み">
+    <div class="row">
+      <button id="libReloadBtn">一覧を更新</button>
+      <span id="libStatus" class="status"></span>
+    </div>
+    <ul id="libList" class="plain" style="margin-top:12px"></ul>
+
+    <h3 id="libFormTitle" style="font-size:14px;margin:24px 0 4px">新規作成</h3>
+    <label for="libName">名前</label>
+    <input id="libName">
+    <label for="libDescription">説明</label>
+    <input id="libDescription">
+
+    <div id="libSkillFields">
+      <label for="libPrompt">プロンプト</label>
+      <textarea id="libPrompt" style="min-height:130px"
+        placeholder="エージェントへの指示テンプレート"></textarea>
+      <label for="libTools">使うツール（カンマ区切り）</label>
+      <input id="libTools" placeholder="例: search_text, read_file, run_command">
+    </div>
+
+    <div id="libMacroFields" hidden>
+      <label for="libParams">パラメータ（カンマ区切り、ステップ内で {{名前}} として使えます）</label>
+      <input id="libParams" placeholder="例: workspace, branch">
+    </div>
+
+    <div id="libStepsFields" hidden>
+      <label>ステップ</label>
+      <div id="libSteps"></div>
+      <div class="row">
+        <button id="libAddStepBtn">ステップを追加</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="libSaveBtn" class="primary">保存</button>
+      <button id="libTemplateBtn">例を入れる</button>
+      <button id="libCancelBtn" hidden>編集をやめる</button>
+      <span id="libFormStatus" class="status"></span>
+    </div>
+    <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
   </section>
 
   <section>

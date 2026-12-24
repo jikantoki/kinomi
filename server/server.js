@@ -38,6 +38,8 @@ export function defaultOptions() {
     relayMaxPerAccount: envInt('RELAY_MAX_PER_ACCOUNT', 1000),
     knowhowMaxItemBytes: envInt('KNOWHOW_MAX_ITEM_BYTES', 32 * 1024),
     knowhowMaxTotalBytes: envInt('KNOWHOW_MAX_TOTAL_BYTES', 10 * 1024 * 1024),
+    libraryMaxItemBytes: envInt('LIBRARY_MAX_ITEM_BYTES', 64 * 1024),
+    libraryMaxPerUser: envInt('LIBRARY_MAX_PER_USER', 200),
     sessionTtlDays: envInt('SESSION_TTL_DAYS', 30),
     adminUsername: process.env.ADMIN_USERNAME || '',
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
@@ -48,7 +50,7 @@ export function defaultOptions() {
 // ---------- ストア ----------
 
 function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], settings: {} };
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {} };
 }
 
 class Store {
@@ -183,6 +185,79 @@ function publicKnowhow(item) {
   };
 }
 
+const LIBRARY_TYPES = ['skill', 'pipeline', 'macro'];
+const MACRO_STEP_TYPES = ['command', 'tool', 'wait', 'gui'];
+
+function publicLibrary(item, ownerUsername) {
+  return {
+    id: item.id,
+    type: item.type,
+    name: item.name,
+    description: item.description,
+    content: item.content,
+    size: item.size,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    ...(ownerUsername !== undefined
+      ? { ownerId: item.userId, ownerUsername }
+      : {}),
+  };
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+// ライブラリ項目の検証。問題があれば HttpError(400) を投げる。
+function validateLibraryItem({ type, name, description, content }) {
+  if (!LIBRARY_TYPES.includes(type)) {
+    throw new HttpError(400, 'invalid', `type は ${LIBRARY_TYPES.join(' / ')} のいずれかです`);
+  }
+  if (!String(name ?? '').trim()) {
+    throw new HttpError(400, 'invalid', 'name が必要です');
+  }
+  if (description !== undefined && typeof description !== 'string') {
+    throw new HttpError(400, 'invalid', 'description は文字列で指定してください');
+  }
+  if (!isPlainObject(content)) {
+    throw new HttpError(400, 'invalid', 'content はJSONオブジェクトで指定してください');
+  }
+  if (type === 'skill') {
+    if (!String(content.prompt ?? '').trim()) {
+      throw new HttpError(400, 'invalid', 'skill の content.prompt が必要です');
+    }
+    if (content.tools !== undefined && !Array.isArray(content.tools)) {
+      throw new HttpError(400, 'invalid', 'skill の content.tools は配列で指定してください');
+    }
+  } else if (type === 'pipeline') {
+    if (!Array.isArray(content.steps) || content.steps.length === 0) {
+      throw new HttpError(400, 'invalid', 'pipeline の content.steps（1件以上の配列）が必要です');
+    }
+    content.steps.forEach((step, i) => {
+      if (!isPlainObject(step)
+        || ![step.instruction, step.macroName, step.skillName]
+          .some((v) => typeof v === 'string' && v.trim())) {
+        throw new HttpError(400, 'invalid',
+          `pipeline の steps[${i}] には instruction / macroName / skillName のいずれかが必要です`);
+      }
+    });
+  } else if (type === 'macro') {
+    // src/macro.js 形式: { params, steps }
+    if (content.params !== undefined && !Array.isArray(content.params)) {
+      throw new HttpError(400, 'invalid', 'macro の content.params は配列で指定してください');
+    }
+    if (!Array.isArray(content.steps) || content.steps.length === 0) {
+      throw new HttpError(400, 'invalid', 'macro の content.steps（1件以上の配列）が必要です');
+    }
+    content.steps.forEach((step, i) => {
+      if (!isPlainObject(step) || !MACRO_STEP_TYPES.includes(step.type)) {
+        throw new HttpError(400, 'invalid',
+          `macro の steps[${i}].type は ${MACRO_STEP_TYPES.join(' / ')} のいずれかです`);
+      }
+    });
+  }
+}
+
 // ---------- サーバー本体 ----------
 
 export function createServer(options = {}) {
@@ -190,6 +265,7 @@ export function createServer(options = {}) {
   const store = new Store(opts.dataDir);
   const db = store.db;
   db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
+  if (!Array.isArray(db.library)) db.library = [];
 
   // ロール移行: 既存ユーザーにroleが無ければ補う。
   // ADMIN_USERNAME指定ユーザーはadmin。adminが誰もいなければ最初のユーザーをadminに。
@@ -585,6 +661,132 @@ export function createServer(options = {}) {
       return sendJson(res, 200, { ok: true, deleted: id });
     }
 
+
+    // --- ユーザー毎ライブラリ (スキル / パイプライン / マクロ) ---
+    function librarySizeOf({ type, name, description, content }) {
+      return Buffer.byteLength(JSON.stringify({ type, name, description, content }));
+    }
+    function checkLibrarySize(size) {
+      if (size > opts.libraryMaxItemBytes) {
+        throw new HttpError(413, 'library_too_large',
+          `ライブラリ1件の上限 (${opts.libraryMaxItemBytes} bytes) を超えています`);
+      }
+    }
+    function checkLibraryDuplicate(userId, type, name, excludeId = null) {
+      const dup = db.library.some((i) => i.userId === userId && i.type === type
+        && i.name === name && i.id !== excludeId);
+      if (dup) {
+        throw new HttpError(409, 'library_name_taken',
+          `同じ type で同名の項目が既にあります: ${type} / ${name}`);
+      }
+    }
+    function parseLibraryTypeParam() {
+      const type = url.searchParams.get('type');
+      if (type !== null && !LIBRARY_TYPES.includes(type)) {
+        throw new HttpError(400, 'invalid', `type は ${LIBRARY_TYPES.join(' / ')} のいずれかです`);
+      }
+      return type;
+    }
+
+    if (method === 'GET' && pathname === '/api/library') {
+      const auth = authenticate(req);
+      const type = parseLibraryTypeParam();
+      const items = db.library
+        .filter((i) => i.userId === auth.user.id && (!type || i.type === type))
+        .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+      return sendJson(res, 200, { library: items.map((i) => publicLibrary(i)) });
+    }
+
+    if (method === 'POST' && pathname === '/api/library') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const item = {
+        type: String(body.type ?? ''),
+        name: String(body.name ?? '').trim(),
+        description: body.description ?? '',
+        content: body.content,
+      };
+      validateLibraryItem(item);
+      const size = librarySizeOf(item);
+      checkLibrarySize(size);
+      checkLibraryDuplicate(auth.user.id, item.type, item.name);
+      const mine = db.library.filter((i) => i.userId === auth.user.id);
+      if (mine.length >= opts.libraryMaxPerUser) {
+        throw new HttpError(413, 'library_quota_exceeded',
+          `ユーザーあたりのライブラリ上限 (${opts.libraryMaxPerUser} 件) に達しています。不要なものを削除してください`);
+      }
+      const now = Date.now();
+      const stored = {
+        id: newId(), userId: auth.user.id, ...item, size,
+        createdAt: now, updatedAt: now,
+      };
+      db.library.push(stored);
+      store.save();
+      return sendJson(res, 201, { item: publicLibrary(stored) });
+    }
+
+    const libraryItem = /^\/api\/library\/([^/]+)$/.exec(pathname);
+    if (method === 'PUT' && libraryItem) {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const stored = db.library.find(
+        (i) => i.id === decodeURIComponent(libraryItem[1]) && i.userId === auth.user.id);
+      if (!stored) throw new HttpError(404, 'not_found', 'ライブラリ項目が見つかりません');
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const merged = {
+        type: body.type !== undefined ? String(body.type) : stored.type,
+        name: body.name !== undefined ? String(body.name).trim() : stored.name,
+        description: body.description !== undefined ? body.description : stored.description,
+        content: body.content !== undefined ? body.content : stored.content,
+      };
+      validateLibraryItem(merged);
+      const size = librarySizeOf(merged);
+      checkLibrarySize(size);
+      checkLibraryDuplicate(auth.user.id, merged.type, merged.name, stored.id);
+      Object.assign(stored, merged, { size, updatedAt: Date.now() });
+      store.save();
+      return sendJson(res, 200, { item: publicLibrary(stored) });
+    }
+
+    if (method === 'DELETE' && libraryItem) {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const idx = db.library.findIndex(
+        (i) => i.id === decodeURIComponent(libraryItem[1]) && i.userId === auth.user.id);
+      if (idx === -1) throw new HttpError(404, 'not_found', 'ライブラリ項目が見つかりません');
+      db.library.splice(idx, 1);
+      store.save();
+      return sendJson(res, 200, { ok: true, deleted: decodeURIComponent(libraryItem[1]) });
+    }
+
+    // adminは全ユーザーのライブラリを閲覧・削除できる
+    if (method === 'GET' && pathname === '/api/admin/library') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const type = parseLibraryTypeParam();
+      const userId = url.searchParams.get('userId');
+      const usernameOf = (id) => db.users.find((u) => u.id === id)?.username ?? null;
+      const items = db.library
+        .filter((i) => (!type || i.type === type) && (!userId || i.userId === userId))
+        .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+      return sendJson(res, 200, {
+        library: items.map((i) => publicLibrary(i, usernameOf(i.userId))),
+      });
+    }
+
+    const adminLibraryItem = /^\/api\/admin\/library\/([^/]+)$/.exec(pathname);
+    if (method === 'DELETE' && adminLibraryItem) {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const idx = db.library.findIndex(
+        (i) => i.id === decodeURIComponent(adminLibraryItem[1]));
+      if (idx === -1) throw new HttpError(404, 'not_found', 'ライブラリ項目が見つかりません');
+      db.library.splice(idx, 1);
+      store.save();
+      return sendJson(res, 200, { ok: true, deleted: decodeURIComponent(adminLibraryItem[1]) });
+    }
+
     // --- admin専用: サーバー設定・ユーザー管理 ---
     if (method === 'GET' && pathname === '/api/admin/settings') {
       const auth = authenticate(req);
@@ -677,6 +879,12 @@ export function createServer(options = {}) {
             bytes: knowhow.reduce((sum, k) => sum + k.size, 0),
             maxItemBytes: setting('knowhowMaxItemBytes'),
             maxTotalBytes: setting('knowhowMaxTotalBytes'),
+          },
+          library: {
+            count: mine(db.library).length,
+            bytes: mine(db.library).reduce((sum, i) => sum + (i.size || 0), 0),
+            maxItemBytes: opts.libraryMaxItemBytes,
+            maxPerUser: opts.libraryMaxPerUser,
           },
           databaseFileBytes: store.fileSize(),
         },

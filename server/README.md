@@ -66,6 +66,12 @@ PORT=8787 DATA_DIR=./data node server.js
 | POST | `/api/knowhow` | `{title, body, tags}` ノウハウ登録（内容ハッシュで重複排除） |
 | GET | `/api/knowhow?tag=&q=` | ノウハウ一覧・検索 |
 | DELETE | `/api/knowhow/:id` | ノウハウ削除 |
+| GET | `/api/library?type=skill\|pipeline\|macro` | 自分のライブラリ一覧（type絞り込み可） |
+| POST | `/api/library` | `{type, name, description, content}` ライブラリ登録 |
+| PUT | `/api/library/:id` | ライブラリ更新（部分更新可。他人のものは404） |
+| DELETE | `/api/library/:id` | ライブラリ削除（他人のものは404） |
+| GET | `/api/admin/library?type=&userId=` | 全ユーザーのライブラリ閲覧（admin専用、`ownerUsername` 付き） |
+| DELETE | `/api/admin/library/:id` | 他ユーザーのライブラリ削除（admin専用） |
 | GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBファイルサイズ） |
 | GET | `/api/admin/settings` | サーバー設定取得（admin専用。Googleシークレットは `hasGoogleClientSecret` のみ） |
 | PUT | `/api/admin/settings` | サーバー設定変更（admin専用、環境変数より優先） |
@@ -79,6 +85,17 @@ GoogleクライアントID/シークレット）は `db.json` の `settings` に
 環境変数より優先される。`googleClientSecret` はPUTで空文字なら変更なし、
 `null` で削除。設定変更は再起動なしで即時反映される
 （`allowSignup=false` にすればその場で新規登録が403になる）。
+
+ライブラリはユーザー毎のスキル／パイプライン／マクロ置き場。
+`content` の形は type ごとに検証される:
+skill は `{prompt, tools[]}`（prompt必須）、
+pipeline は `{steps: [{instruction|macroName|skillName}]}`（steps必須）、
+macro は `src/macro.js` 形式の `{params, steps}`（steps必須、stepのtypeは
+command/tool/wait/gui）。
+同type同名は409、1件64KB（`LIBRARY_MAX_ITEM_BYTES`）、
+ユーザーあたり200件（`LIBRARY_MAX_PER_USER`）まで。
+normalは自分のものだけ、adminは全ユーザーのものを閲覧・削除できる。
+登録・更新・削除はログインセッション必須（デバイストークンは閲覧のみ）。
 
 中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
 （承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、

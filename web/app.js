@@ -106,12 +106,16 @@ async function login() {
   startPolling();
   await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+  await refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
 }
 
 function logout() {
   store.token = '';
   currentUser = null;
   $('adminSection').hidden = true;
+  $('librarySection').hidden = true;
+  libItems = [];
+  resetLibraryForm();
   stopPolling();
   refreshConnStatus();
   setStatus('loginStatus', 'ログアウトしました');
@@ -455,6 +459,198 @@ async function loadAdminUsers() {
   });
 }
 
+// ---- ライブラリ（スキル/パイプライン/マクロ） ----
+// ログイン中ユーザー全員に表示し、自分の項目だけが見える前提。
+// 純粋ロジックは library.js（動的importで読み込む）。
+
+let libraryLib = null;
+let libType = 'skill';
+let libItems = [];
+let libEditingId = '';
+
+async function loadLibraryLib() {
+  if (!libraryLib) libraryLib = await import('./library.js');
+  return libraryLib;
+}
+
+async function refreshLibrarySection() {
+  $('librarySection').hidden = !store.token;
+  if (!store.token) return;
+  if (!libEditingId) await resetLibraryForm();
+  await loadLibrary();
+}
+
+async function loadLibrary() {
+  const lib = await loadLibraryLib();
+  const result = await api('GET', `/api/library?type=${encodeURIComponent(libType)}`);
+  libItems = Array.isArray(result) ? result : (result?.items || []);
+  document.querySelectorAll('[data-lib-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.libTab === libType);
+  });
+  renderLibraryList();
+  setStatus('libStatus', `${lib.TYPE_LABELS[libType]} ${libItems.length}件`, 'ok');
+}
+
+async function renderLibraryList() {
+  const lib = await loadLibraryLib();
+  const items = lib.filterItems(libItems, $('libSearch').value);
+  $('libList').innerHTML = items.length
+    ? items.map((item) => `<li class="card">
+        <div class="title">${escapeHtml(item.name)}</div>
+        ${item.description ? `<div>${escapeHtml(item.description)}</div>` : ''}
+        <div class="meta">${escapeHtml(lib.summarizeItem(item))}${item.updatedAt ? ` / 更新: ${escapeHtml(new Date(item.updatedAt).toLocaleString('ja-JP'))}` : ''}</div>
+        <div class="row">
+          <button class="primary" data-lib-send="${escapeHtml(item.id)}">実行デバイスへ送る</button>
+          <button data-lib-edit="${escapeHtml(item.id)}">編集</button>
+          <button class="danger" data-lib-delete="${escapeHtml(item.id)}">削除</button>
+        </div>
+      </li>`).join('')
+    : '<li class="empty">まだ登録がありません。「例を入れる」から作れます。</li>';
+
+  document.querySelectorAll('[data-lib-send]').forEach((btn) => {
+    btn.onclick = guard('libStatus', () => sendLibraryItem(btn.dataset.libSend));
+  });
+  document.querySelectorAll('[data-lib-edit]').forEach((btn) => {
+    btn.onclick = guard('libFormStatus', () => editLibraryItem(btn.dataset.libEdit));
+  });
+  document.querySelectorAll('[data-lib-delete]').forEach((btn) => {
+    btn.onclick = guard('libStatus', () => deleteLibraryItem(btn.dataset.libDelete));
+  });
+}
+
+async function sendLibraryItem(id) {
+  const item = libItems.find((i) => String(i.id) === String(id));
+  if (!item) throw new Error('項目が見つかりません。一覧を更新してください');
+  const targetDeviceId = $('targetDevice').value || undefined;
+  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  await api('POST', '/api/relay', {
+    toDeviceId: targetDeviceId,
+    type: 'library-run',
+    fromDeviceId: store.deviceId || undefined,
+    payload: { item },
+  });
+  setStatus('libStatus', `「${item.name}」を実行デバイスへ送りました`, 'ok');
+  log(`ライブラリ送信: ${item.type} ${item.name}`);
+}
+
+async function editLibraryItem(id) {
+  const lib = await loadLibraryLib();
+  const item = libItems.find((i) => String(i.id) === String(id));
+  if (!item) throw new Error('項目が見つかりません。一覧を更新してください');
+  libEditingId = String(item.id);
+  fillLibraryForm(lib.itemToForm(item));
+  $('libFormTitle').textContent = `編集: ${item.name}`;
+  $('libCancelBtn').hidden = false;
+  setStatus('libFormStatus', '');
+  $('libName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function deleteLibraryItem(id) {
+  const item = libItems.find((i) => String(i.id) === String(id));
+  const name = item ? item.name : id;
+  if (!confirm(`「${name}」を削除しますか？この操作は戻せません。`)) return;
+  await api('DELETE', `/api/library/${encodeURIComponent(id)}`);
+  if (libEditingId === String(id)) resetLibraryForm();
+  setStatus('libStatus', `「${name}」を削除しました`, 'ok');
+  log(`ライブラリ削除: ${name}`);
+  await loadLibrary();
+}
+
+function renderLibrarySteps(steps) {
+  // 種別セレクトの選択肢は現在のタブに合わせる（library.jsの定義を直接使う）
+  const kinds = libraryLib ? libraryLib.stepKindsFor(libType) : [];
+  $('libSteps').innerHTML = steps.map((step, i) => `
+    <div class="step-row">
+      <select data-lib-step-kind="${i}">
+        ${kinds.map((k) => `<option value="${escapeHtml(k.value)}" ${k.value === step.kind ? 'selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}
+      </select>
+      <input data-lib-step-text="${i}" value="${escapeHtml(step.text)}"
+        placeholder="${libType === 'macro' ? 'コマンド / 秒数 / 操作 / ツール名' : '指示文 / マクロ名 / スキル名'}">
+      <button data-lib-step-remove="${i}" title="このステップを削除">✕</button>
+    </div>`).join('');
+  document.querySelectorAll('[data-lib-step-remove]').forEach((btn) => {
+    btn.onclick = () => {
+      const form = readLibraryForm();
+      form.steps.splice(Number(btn.dataset.libStepRemove), 1);
+      if (!form.steps.length) {
+        form.steps = [{ kind: kinds[0]?.value || 'instruction', text: '' }];
+      }
+      renderLibrarySteps(form.steps);
+    };
+  });
+}
+
+function fillLibraryForm(form) {
+  $('libName').value = form.name || '';
+  $('libDescription').value = form.description || '';
+  $('libPrompt').value = form.prompt || '';
+  $('libTools').value = form.toolsText || '';
+  $('libParams').value = form.paramsText || '';
+  $('libSkillFields').hidden = libType !== 'skill';
+  $('libMacroFields').hidden = libType !== 'macro';
+  $('libStepsFields').hidden = libType === 'skill';
+  renderLibrarySteps(form.steps || []);
+}
+
+function readLibraryForm() {
+  const steps = [];
+  document.querySelectorAll('[data-lib-step-text]').forEach((input) => {
+    const i = input.dataset.libStepText;
+    const kind = document.querySelector(`[data-lib-step-kind="${CSS.escape(i)}"]`)?.value || '';
+    steps.push({ kind, text: input.value });
+  });
+  return {
+    id: libEditingId,
+    type: libType,
+    name: $('libName').value,
+    description: $('libDescription').value,
+    prompt: $('libPrompt').value,
+    toolsText: $('libTools').value,
+    paramsText: $('libParams').value,
+    steps,
+  };
+}
+
+async function resetLibraryForm() {
+  const lib = await loadLibraryLib().catch(() => null);
+  libEditingId = '';
+  $('libFormTitle').textContent = '新規作成';
+  $('libCancelBtn').hidden = true;
+  setStatus('libFormStatus', '');
+  if (lib) fillLibraryForm(lib.emptyForm(libType));
+}
+
+async function switchLibraryTab(type) {
+  libType = type;
+  await resetLibraryForm();
+  await loadLibrary();
+}
+
+async function saveLibraryItem() {
+  const lib = await loadLibraryLib();
+  const payload = lib.formToPayload(readLibraryForm()); // 検証エラーはここで投げる
+  if (libEditingId) {
+    await api('PUT', `/api/library/${encodeURIComponent(libEditingId)}`, payload);
+    setStatus('libFormStatus', '更新しました', 'ok');
+    log(`ライブラリ更新: ${payload.type} ${payload.name}`);
+  } else {
+    await api('POST', '/api/library', payload);
+    setStatus('libFormStatus', '登録しました', 'ok');
+    log(`ライブラリ登録: ${payload.type} ${payload.name}`);
+  }
+  await resetLibraryForm();
+  await loadLibrary();
+}
+
+async function fillLibraryTemplate() {
+  const lib = await loadLibraryLib();
+  libEditingId = '';
+  $('libFormTitle').textContent = '新規作成（例）';
+  $('libCancelBtn').hidden = true;
+  fillLibraryForm(lib.templateForm(libType));
+  setStatus('libFormStatus', '例を入れました。内容を変えて保存してください');
+}
+
 // ---- 配線 ----
 
 function guard(statusId, fn) {
@@ -484,6 +680,21 @@ $('alarmStopBtn').onclick = async () => {
   setStatus('alarmStatus', '止めました');
 };
 
+document.querySelectorAll('[data-lib-tab]').forEach((btn) => {
+  btn.onclick = guard('libStatus', () => switchLibraryTab(btn.dataset.libTab));
+});
+$('libReloadBtn').onclick = guard('libStatus', loadLibrary);
+$('libSearch').addEventListener('input', () => { renderLibraryList(); });
+$('libAddStepBtn').onclick = () => {
+  const form = readLibraryForm();
+  const kinds = libraryLib ? libraryLib.stepKindsFor(libType) : [];
+  form.steps.push({ kind: kinds[0]?.value || 'instruction', text: '' });
+  renderLibrarySteps(form.steps);
+};
+$('libSaveBtn').onclick = guard('libFormStatus', saveLibraryItem);
+$('libTemplateBtn').onclick = guard('libFormStatus', fillLibraryTemplate);
+$('libCancelBtn').onclick = () => { resetLibraryForm(); };
+
 $('adminSaveBtn').onclick = guard('adminSettingsStatus', saveAdminSettings);
 $('adminReloadBtn').onclick = guard('adminSettingsStatus', loadAdminSettings);
 $('adminGoogleSaveBtn').onclick = guard('adminGoogleStatus', saveGoogleSettings);
@@ -496,4 +707,5 @@ if (store.token) {
   refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+  refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
 }
