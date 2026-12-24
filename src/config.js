@@ -1,0 +1,58 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
+
+export const DEFAULT_CONFIG = {
+  llm: {
+    baseUrl: 'http://localhost:11434/v1',
+    apiKey: '',
+    model: '',
+  },
+  workspace: '',
+  maxSteps: 60,
+  approvalTimeoutMs: 5 * 60 * 1000,
+  permissions: DEFAULT_PERMISSION_SETTINGS,
+};
+
+export function configPath() {
+  return process.env.KINOMI_CONFIG || path.join(os.homedir(), '.kinomi', 'config.json');
+}
+
+export function loadConfig(file = configPath()) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      ...DEFAULT_CONFIG,
+      ...raw,
+      llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
+      permissions: {
+        categories: { ...DEFAULT_PERMISSION_SETTINGS.categories, ...(raw.permissions?.categories || {}) },
+        whitelist: raw.permissions?.whitelist || [],
+        blacklist: raw.permissions?.blacklist || [],
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_CONFIG);
+  }
+}
+
+export function saveConfig(config, file = configPath()) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(config, null, 2));
+}
+
+export function tasksPath() {
+  return path.join(path.dirname(configPath()), 'tasks.json');
+}
+
+export function loadTasks(file = tasksPath()) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+}
+
+export function saveTask(state, file = tasksPath()) {
+  const tasks = loadTasks(file).filter((t) => t.id !== state.id);
+  tasks.unshift(state);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(tasks.slice(0, 100), null, 2));
+}

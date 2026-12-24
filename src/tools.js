@@ -1,0 +1,252 @@
+// ワークスペース内に閉じたツール群。パスはワークスペース外へ出られない。
+import fs from 'node:fs';
+import path from 'node:path';
+import { exec } from 'node:child_process';
+import { decideCommand } from './permissions.js';
+
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
+const MAX_READ_BYTES = 200_000;
+const MAX_OUTPUT_CHARS = 12_000;
+
+export function resolveInWorkspace(workspace, rel) {
+  const root = path.resolve(workspace);
+  const abs = path.resolve(root, rel || '.');
+  if (abs !== root && !abs.startsWith(root + path.sep)) {
+    throw new Error(`ワークスペース外のパスは操作できません: ${rel}`);
+  }
+  return abs;
+}
+
+function truncate(text, max = MAX_OUTPUT_CHARS) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, Math.floor(max * 0.7));
+  const tail = text.slice(-Math.floor(max * 0.3));
+  return `${head}\n... [${text.length - max}文字省略] ...\n${tail}`;
+}
+
+function walk(dir, root, out, depth = 0) {
+  if (depth > 12 || out.length > 5000) return;
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.isDirectory() && SKIP_DIRS.has(e.name)) continue;
+    const abs = path.join(dir, e.name);
+    const rel = path.relative(root, abs).split(path.sep).join('/');
+    out.push({ path: rel, type: e.isDirectory() ? 'dir' : 'file' });
+    if (e.isDirectory()) walk(abs, root, out, depth + 1);
+  }
+}
+
+export function createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs = 5 * 60 * 1000 }) {
+  const root = path.resolve(workspace);
+
+  async function runCommand({ command, purpose = 'other' }) {
+    const verdict = decideCommand(command, permissionSettings);
+    if (verdict.decision === 'deny') {
+      return { ok: false, denied: true, exitCode: null, output: `権限設定により拒否: ${verdict.reasons.join(' / ')}`, verdict };
+    }
+    if (verdict.decision === 'prompt') {
+      if (!requestApproval) {
+        return { ok: false, denied: true, exitCode: null, output: `承認が必要ですが承認手段がありません: ${verdict.reasons.join(' / ')}`, verdict };
+      }
+      let timer;
+      const approved = await Promise.race([
+        requestApproval({ command, purpose, reasons: verdict.reasons, cwd: root }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(false), approvalTimeoutMs); }),
+      ]);
+      clearTimeout(timer);
+      if (!approved) {
+        return { ok: false, denied: true, exitCode: null, output: '承認されなかったため実行しませんでした（自動拒否含む）', verdict };
+      }
+    }
+    return new Promise((resolve) => {
+      exec(command, { cwd: root, timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024, shell: true }, (err, stdout, stderr) => {
+        const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+        resolve({
+          ok: exitCode === 0,
+          exitCode,
+          output: truncate([stdout, stderr].filter(Boolean).join('\n')),
+          verdict,
+        });
+      });
+    });
+  }
+
+  const impl = {
+    list_files({ dir = '.' } = {}) {
+      const abs = resolveInWorkspace(root, dir);
+      const out = [];
+      walk(abs, root, out);
+      return { ok: true, output: out.map((e) => (e.type === 'dir' ? `${e.path}/` : e.path)).join('\n') || '(空)' };
+    },
+    read_file({ path: rel, offset = 1, limit = 400 } = {}) {
+      const abs = resolveInWorkspace(root, rel);
+      const stat = fs.statSync(abs);
+      if (stat.size > MAX_READ_BYTES) {
+        return { ok: false, output: `ファイルが大きすぎます (${stat.size} bytes)。offset/limitで部分読みしてください` };
+      }
+      const lines = fs.readFileSync(abs, 'utf8').split('\n');
+      const slice = lines.slice(offset - 1, offset - 1 + limit);
+      return {
+        ok: true,
+        output: slice.map((l, i) => `${offset + i}: ${l}`).join('\n') +
+          (lines.length > offset - 1 + limit ? `\n... 全${lines.length}行` : ''),
+      };
+    },
+    search_text({ query, maxResults = 50 } = {}) {
+      if (!query) return { ok: false, output: 'queryが必要です' };
+      const files = [];
+      walk(root, root, files);
+      const hits = [];
+      for (const f of files) {
+        if (f.type !== 'file' || hits.length >= maxResults) continue;
+        const abs = path.join(root, f.path);
+        let stat;
+        try { stat = fs.statSync(abs); } catch { continue; }
+        if (stat.size > MAX_READ_BYTES) continue;
+        let text;
+        try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
+        if (text.includes('\0')) continue;
+        text.split('\n').forEach((line, i) => {
+          if (line.includes(query) && hits.length < maxResults) {
+            hits.push(`${f.path}:${i + 1}: ${line.trim().slice(0, 200)}`);
+          }
+        });
+      }
+      return { ok: true, output: hits.join('\n') || '一致なし' };
+    },
+    apply_patch({ path: rel, oldText, newText } = {}) {
+      const abs = resolveInWorkspace(root, rel);
+      const before = fs.readFileSync(abs, 'utf8');
+      const count = before.split(oldText).length - 1;
+      if (count === 0) return { ok: false, output: 'oldTextが見つかりません。read_fileで現在の内容を確認してください' };
+      if (count > 1) return { ok: false, output: `oldTextが${count}箇所に一致します。前後を含めて一意にしてください` };
+      fs.writeFileSync(abs, before.replace(oldText, newText));
+      return { ok: true, output: `${rel} を更新しました`, changedFile: rel };
+    },
+    create_file({ path: rel, content } = {}) {
+      const abs = resolveInWorkspace(root, rel);
+      if (fs.existsSync(abs)) return { ok: false, output: '既に存在します。apply_patchを使ってください' };
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content ?? '');
+      return { ok: true, output: `${rel} を作成しました`, changedFile: rel };
+    },
+    run_command: runCommand,
+  };
+
+  return impl;
+}
+
+// LLMへ渡すツール定義（OpenAI互換 function calling 形式）
+export const TOOL_DEFS = {
+  list_files: {
+    type: 'function',
+    function: {
+      name: 'list_files',
+      description: 'ワークスペース内のファイル一覧を取得する',
+      parameters: { type: 'object', properties: { dir: { type: 'string', description: '相対ディレクトリ（省略時はルート）' } } },
+    },
+  },
+  read_file: {
+    type: 'function',
+    function: {
+      name: 'read_file',
+      description: 'ファイルを行番号つきで読む',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          offset: { type: 'number', description: '開始行（1始まり）' },
+          limit: { type: 'number', description: '読む行数' },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  search_text: {
+    type: 'function',
+    function: {
+      name: 'search_text',
+      description: 'ワークスペース全体から文字列を検索する',
+      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    },
+  },
+  apply_patch: {
+    type: 'function',
+    function: {
+      name: 'apply_patch',
+      description: 'ファイル内のoldText（一意に一致すること）をnewTextへ置換する。全文書き換えはしない',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' }, oldText: { type: 'string' }, newText: { type: 'string' } },
+        required: ['path', 'oldText', 'newText'],
+      },
+    },
+  },
+  create_file: {
+    type: 'function',
+    function: {
+      name: 'create_file',
+      description: '新規ファイルを作成する（既存ファイルには使えない）',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  run_command: {
+    type: 'function',
+    function: {
+      name: 'run_command',
+      description: 'ワークスペースでコマンドを実行する。purpose=verify は検証証拠として記録される',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          purpose: { type: 'string', enum: ['verify', 'other'] },
+        },
+        required: ['command'],
+      },
+    },
+  },
+  set_phase: {
+    type: 'function',
+    function: {
+      name: 'set_phase',
+      description: '作業フェーズを進める。investigate→plan→implement→verify→report の順。verifyからimplementへ戻るのは可',
+      parameters: {
+        type: 'object',
+        properties: {
+          phase: { type: 'string', enum: ['plan', 'implement', 'verify', 'report'] },
+          summary: { type: 'string', description: 'このフェーズで分かったこと・計画の要約' },
+        },
+        required: ['phase', 'summary'],
+      },
+    },
+  },
+  finish: {
+    type: 'function',
+    function: {
+      name: 'finish',
+      description: 'タスクを完了として納品する。検証証拠がない場合はunverifiedに未確認事項を必ず書く',
+      parameters: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string', description: 'やったことの要約' },
+          unverified: { type: 'array', items: { type: 'string' }, description: '検証できていない事項' },
+        },
+        required: ['summary'],
+      },
+    },
+  },
+};
+
+// フェーズごとに使えるツール（調査中は編集させない）
+export const PHASE_TOOLS = {
+  investigate: ['list_files', 'read_file', 'search_text', 'set_phase'],
+  plan: ['list_files', 'read_file', 'search_text', 'set_phase'],
+  implement: ['list_files', 'read_file', 'search_text', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
+  verify: ['list_files', 'read_file', 'search_text', 'run_command', 'set_phase', 'finish'],
+  report: ['finish'],
+};

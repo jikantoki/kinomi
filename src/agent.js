@@ -1,0 +1,192 @@
+// Kinomi オーケストレーター: 調査→計画→実装→検証→納品の状態機械を強制する。
+import crypto from 'node:crypto';
+import { createTools, TOOL_DEFS, PHASE_TOOLS } from './tools.js';
+import { chatCompletion, extractToolCall } from './llm.js';
+
+const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
+
+const SYSTEM_PROMPT = `あなたはKinomi、自宅LLMで動くコーディングエージェントです。
+手順を必ず守ってください:
+1. investigate: list_files / search_text / read_file で関係ファイルを調査する。編集はできない
+2. plan: 調査結果をもとに計画を立て、set_phaseでplanへ進む
+3. implement: apply_patch / create_file で小さく実装する。全文書き換えはしない
+4. verify: run_command (purpose=verify) でテストやビルドを実行し、証拠を残す。失敗したらimplementへ戻って直す
+5. finish: 検証が通ったらfinishで納品する。検証できていないことはunverifiedに正直に書く
+
+ルール:
+- 1ターンにツールは1つだけ呼ぶ
+- 推測で書かず、ファイルを読んでから書く
+- 同じ失敗を繰り返さない。失敗したら原因を考え、材料を増やすかやり方を変える
+- 完了条件を満たすまで粘る。ただし検証証拠なしに「完了」と言わない`;
+
+export function createTaskState(instruction) {
+  return {
+    id: crypto.randomUUID(),
+    instruction,
+    phase: 'investigate',
+    status: 'running',
+    steps: 0,
+    retries: 0,
+    changedFiles: [],
+    evidence: [],
+    failures: [],
+    phaseSummaries: {},
+    result: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function runTask({
+  instruction,
+  workspace,
+  llm, // { baseUrl, apiKey, model }
+  permissionSettings,
+  requestApproval,
+  approvalTimeoutMs,
+  maxSteps = 60,
+  onEvent = () => {},
+  fetchImpl,
+}) {
+  const state = createTaskState(instruction);
+  const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
+  const messages = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
+  ];
+  const seenCalls = new Map();
+  const emit = (type, data) => {
+    state.updatedAt = new Date().toISOString();
+    onEvent({ type, state: structuredClone(state), ...data });
+  };
+  emit('started');
+
+  while (state.steps < maxSteps) {
+    state.steps++;
+    const allowed = PHASE_TOOLS[state.phase];
+    let message;
+    try {
+      message = await chatCompletion({
+        ...llm,
+        messages,
+        tools: allowed.map((name) => TOOL_DEFS[name]),
+        fetchImpl,
+      });
+    } catch (err) {
+      state.status = 'failed';
+      state.result = { summary: `LLM接続失敗: ${err.message}`, unverified: ['タスク未完了'] };
+      emit('failed');
+      return state;
+    }
+
+    const call = extractToolCall(message);
+    if (!call) {
+      // ツール呼び出しなしの応答: 促して続行（2回続いたら打ち切り）
+      messages.push({ role: 'assistant', content: message.content || '' });
+      messages.push({
+        role: 'user',
+        content: `ツールを使って作業を進めてください。現在のフェーズ: ${state.phase}。使えるツール: ${allowed.join(', ')}`,
+      });
+      emit('message', { text: message.content || '' });
+      if (state.steps > 3 && messages.filter((m) => m.role === 'user').length > maxSteps / 2) break;
+      continue;
+    }
+
+    messages.push({
+      role: 'assistant',
+      content: message.content || null,
+      tool_calls: [{
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.args) },
+      }],
+    });
+
+    const reply = (output) => {
+      messages.push({ role: 'tool', tool_call_id: call.id, content: String(output).slice(0, 12000) });
+    };
+
+    if (!allowed.includes(call.name)) {
+      reply(`エラー: フェーズ ${state.phase} では ${call.name} は使えません。使えるツール: ${allowed.join(', ')}`);
+      emit('tool', { name: call.name, ok: false });
+      continue;
+    }
+
+    if (call.name === 'set_phase') {
+      const next = call.args.phase;
+      const curIdx = PHASE_ORDER.indexOf(state.phase);
+      const nextIdx = PHASE_ORDER.indexOf(next);
+      const backToImplement = state.phase === 'verify' && next === 'implement';
+      if (nextIdx !== curIdx + 1 && !backToImplement) {
+        reply(`エラー: ${state.phase} から ${next} へは進めません。次のフェーズは ${PHASE_ORDER[curIdx + 1] || 'なし'} です`);
+        continue;
+      }
+      if (backToImplement) state.retries++;
+      state.phaseSummaries[state.phase] = call.args.summary || '';
+      state.phase = next;
+      reply(`フェーズを ${next} に進めました。使えるツール: ${PHASE_TOOLS[next].join(', ')}`);
+      emit('phase', { phase: next, summary: call.args.summary });
+      continue;
+    }
+
+    if (call.name === 'finish') {
+      const unverified = call.args.unverified || [];
+      const hasEvidence = state.evidence.some((e) => e.ok);
+      if (!hasEvidence && unverified.length === 0) {
+        reply('エラー: 検証証拠がありません。run_command (purpose=verify) で検証するか、unverifiedに未確認事項を書いてください');
+        continue;
+      }
+      state.status = hasEvidence ? 'completed' : 'completed-unverified';
+      state.result = { summary: call.args.summary || '', unverified };
+      emit('finished');
+      return state;
+    }
+
+    // 通常ツール実行 + 停滞検出
+    const callKey = crypto.createHash('sha256')
+      .update(call.name + JSON.stringify(call.args)).digest('hex');
+    let result;
+    try {
+      result = await tools[call.name](call.args);
+    } catch (err) {
+      result = { ok: false, output: `エラー: ${err.message}` };
+    }
+    if (result.changedFile && !state.changedFiles.includes(result.changedFile)) {
+      state.changedFiles.push(result.changedFile);
+    }
+    if (call.name === 'run_command' && call.args.purpose === 'verify') {
+      state.evidence.push({
+        command: call.args.command,
+        exitCode: result.exitCode,
+        ok: result.ok,
+        at: new Date().toISOString(),
+      });
+      if (!result.ok) {
+        state.failures.push({ command: call.args.command, output: result.output.slice(0, 1000) });
+      }
+    }
+    reply(result.output);
+    emit('tool', { name: call.name, ok: result.ok, output: result.output.slice(0, 500) });
+
+    const resultKey = callKey + ':' + crypto.createHash('sha256').update(result.output).digest('hex');
+    const repeats = (seenCalls.get(resultKey) || 0) + 1;
+    seenCalls.set(resultKey, repeats);
+    if (repeats >= 3) {
+      messages.push({
+        role: 'user',
+        content: '同じ操作で同じ結果が3回続いています。やり方を変えてください: 材料を増やす（関連ファイルを読む）、小さく刻む、別のアプローチを取る、のいずれかです。',
+      });
+      seenCalls.clear();
+      state.retries++;
+      emit('stagnation');
+    }
+  }
+
+  state.status = 'exhausted';
+  state.result = {
+    summary: `ステップ上限(${maxSteps})に達しました。フェーズ: ${state.phase}、変更ファイル: ${state.changedFiles.join(', ') || 'なし'}`,
+    unverified: ['タスク未完了。途中成果と失敗記録を引き継いでください'],
+  };
+  emit('exhausted');
+  return state;
+}

@@ -1,0 +1,16 @@
+{
+  "author": "エノキ電気 / ENOKI ELECTRONICS",
+  "description": "自宅LLMで動くコーディングエージェント兼秘書のハーネス",
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "main": "electron/main.js",
+  "name": "kinomi",
+  "scripts": {
+    "cli": "node src/cli.js",
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
