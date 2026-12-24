@@ -8,12 +8,78 @@ import { runTask } from '../src/agent.js';
 import { createGuiClient } from '../src/gui.js';
 import { listUploads, saveUpload } from '../src/uploads.js';
 import { createWorkfolderStore, normalizeFolderPath } from '../src/workfolders.js';
+import { classifyAttachment, extractContext } from '../src/attachments.js';
+import { createCommandStt } from '../src/voice.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
 let guiClient = null;
 const pendingApprovals = new Map();
 const MAX_ATTACHMENTS = 10;
+const MAX_CONTEXT_CHARS_PER_FILE = 30000;
+const AUDIO_NOTE = '音声ファイルは文字起こし（言語への変換）のみ対応。音楽の理解・生成はできません';
+
+// classifyAttachment / extractContext の戻り値の形（文字列 or オブジェクト）どちらでも受ける。
+function kindOf(classified, fallbackName = '') {
+  if (typeof classified === 'string') return classified;
+  return classified?.kind || classified?.type || classified?.category
+    || (/\.(wav|mp3)$/i.test(fallbackName) ? 'audio' : 'file');
+}
+function isImageKind(kind, name = '') {
+  return kind === 'image' || /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
+}
+function isAudioKind(kind, name = '') {
+  return kind === 'audio' || /\.(wav|mp3)$/i.test(name);
+}
+
+function decodeBase64Input(item) {
+  const raw = String(item?.dataBase64 || item?.dataUrl || '');
+  const base64 = raw.includes(',') && raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
+  return Buffer.from(base64, 'base64');
+}
+
+async function saveAttachmentFile(workspace, name, buffer) {
+  const dir = path.join(path.resolve(workspace), '.kinomi', 'uploads');
+  await fs.mkdir(dir, { recursive: true });
+  const safe = path.basename(String(name || 'attachment')).replace(/[^\w.\-\u3000-\u30ff\u3400-\u9fff]/g, '_') || 'attachment';
+  const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safe}`;
+  const absolutePath = path.join(dir, unique);
+  await fs.writeFile(absolutePath, buffer);
+  return { name: safe, path: absolutePath, relativePath: `.kinomi/uploads/${unique}`, size: buffer.length };
+}
+
+// 設定のSTTコマンド（{file}置換、voice.js createCommandStt互換）を
+// extractContextへ渡せる関数にする。引数はパス/Buffer/{path|file|buffer} のいずれでも受ける。
+function buildStt(config, workspace) {
+  const commandLine = String(config.stt?.command || config.voice?.sttCommand || '').trim();
+  if (!commandLine) return null;
+  const parts = commandLine.match(/"([^"]*)"|'([^']*)'|\S+/g) || [];
+  const argv = parts.map((part) => part.replace(/^["']|["']$/g, ''));
+  const [command, ...args] = argv;
+  if (!command) return null;
+  if (!args.some((a) => a.includes('{file}'))) args.push('{file}');
+  const stt = createCommandStt({ command, args });
+  const recognize = async (input, maybeName) => {
+    let file = null;
+    if (typeof input === 'string') file = input;
+    else if (input && typeof input === 'object' && !Buffer.isBuffer(input) && !(input instanceof Uint8Array)) {
+      file = input.path || input.file || input.filePath || null;
+      if (!file && (input.buffer || input.data)) {
+        const saved = await saveAttachmentFile(workspace, input.name || maybeName || 'audio.wav',
+          Buffer.from(input.buffer || input.data));
+        file = saved.path;
+      }
+    }
+    if (!file && (Buffer.isBuffer(input) || input instanceof Uint8Array)) {
+      const saved = await saveAttachmentFile(workspace, maybeName || 'audio.wav', Buffer.from(input));
+      file = saved.path;
+    }
+    if (!file) throw new Error('STTに渡す音声ファイルが特定できませんでした');
+    return stt.recognize(file);
+  };
+  recognize.recognize = recognize;
+  return recognize;
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -191,26 +257,76 @@ ipcMain.handle('task:start', async (_e, payload) => {
   workfolderStore().remember(workspace);
   const attachmentsInput = Array.isArray(request.attachments) ? request.attachments : [];
   if (attachmentsInput.length > MAX_ATTACHMENTS) {
-    throw new Error(`添付画像は${MAX_ATTACHMENTS}枚までです`);
+    throw new Error(`添付ファイルは${MAX_ATTACHMENTS}件までです`);
   }
 
+  const stt = buildStt(config, workspace);
   const attachments = [];
+  const contextSections = [];
   for (const item of attachmentsInput) {
-    attachments.push(await saveUpload({
-      workspace,
-      name: item?.name || 'image.png',
-      mime: item?.mime || '',
-      dataBase64: item?.dataBase64 || item?.dataUrl || '',
-    }));
+    const name = item?.name || 'attachment';
+    const buffer = decodeBase64Input(item);
+    let classified = null;
+    try { classified = classifyAttachment(name, buffer); } catch { /* 種類不明として続行 */ }
+    const kind = kindOf(classified, name);
+
+    if (isImageKind(kind, name)) {
+      const saved = await saveUpload({
+        workspace,
+        name,
+        mime: item?.mime || '',
+        dataBase64: buffer.toString('base64'),
+      });
+      attachments.push({ ...saved, kind: 'image', chars: 0, truncated: false });
+      contextSections.push(`- ${saved.relativePath} (画像, ${saved.mime}, ${saved.size} bytes)`);
+      continue;
+    }
+
+    const saved = await saveAttachmentFile(workspace, name, buffer);
+    const record = {
+      ...saved, kind, mime: item?.mime || '', chars: 0, truncated: false,
+    };
+    try {
+      const extracted = await extractContext(
+        { name, buffer },
+        { maxChars: MAX_CONTEXT_CHARS_PER_FILE, stt },
+      );
+      const text = typeof extracted === 'string' ? extracted : (extracted?.text ?? '');
+      record.kind = kindOf(extracted, name) === 'file' ? kind : kindOf(extracted, name);
+      record.chars = text.length;
+      record.totalChars = extracted?.totalChars ?? extracted?.originalChars ?? text.length;
+      record.truncated = Boolean(extracted?.truncated)
+        || (record.totalChars > text.length);
+      const note = typeof extracted === 'object' ? (extracted?.note || extracted?.meta?.note || extracted?.message || '') : '';
+      const header = `### 添付ファイル: ${name}（${record.kind}、保存先 ${saved.relativePath}）`
+        + (record.truncated
+          ? `\n※切り詰めあり: 全${record.totalChars}文字中 ${text.length}文字のみ含めています`
+          : `\n※全${text.length}文字を含めています`);
+      const audioLine = isAudioKind(record.kind, name)
+        ? `\n※${AUDIO_NOTE}`
+          + (stt ? '（STTコマンドで文字起こししました）'
+            : '（STTコマンド未設定のため文字起こしできていません。設定画面でSTTコマンドを登録してください）')
+        : '';
+      contextSections.push(
+        `${header}${audioLine}${note ? `\n※${note}` : ''}\n\n${text || '（抽出できるテキストがありませんでした）'}`,
+      );
+    } catch (err) {
+      record.error = err.message;
+      const audioLine = isAudioKind(kind, name) ? `\n※${AUDIO_NOTE}` : '';
+      contextSections.push(
+        `### 添付ファイル: ${name}（${kind}、保存先 ${saved.relativePath}）${audioLine}`
+        + `\n※コンテキスト抽出に失敗しました: ${err.message}`,
+      );
+    }
+    attachments.push(record);
   }
 
   const baseInstruction = String(request.instruction || '').trim()
-    || (attachments.length ? '添付画像を確認してください' : '');
+    || (attachments.length ? '添付ファイルを確認してください' : '');
   if (!baseInstruction) throw new Error('指示が空です');
   const instruction = attachments.length
-    ? `${baseInstruction}\n\n添付画像（ワークスペース内の保存パス）:\n${attachments
-      .map((a) => `- ${a.relativePath} (${a.mime}, ${a.size} bytes)`)
-      .join('\n')}\n画像内容の確認が必要な場合は、上記パスを参照してください。`
+    ? `${baseInstruction}\n\n## 添付ファイルのコンテキスト\n${contextSections.join('\n\n')}`
+      + '\n\n画像内容の確認が必要な場合は、上記パスの画像を参照してください。'
     : baseInstruction;
 
   const state = await runTask({

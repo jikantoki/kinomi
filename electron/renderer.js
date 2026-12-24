@@ -17,7 +17,42 @@ let workfolders = { recent: [], favorites: [] };
 let folderInfo = null;
 let folderInfoSeq = 0;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
+const AUDIO_NOTE = '音声ファイルは文字起こし（言語への変換）のみ対応。音楽の理解・生成はできません';
+const KIND_LABEL = {
+  image: '画像', spreadsheet: '表計算', document: '文書', presentation: 'プレゼン',
+  pdf: 'PDF', text: 'テキスト', source: 'ソース', audio: '音声',
+};
+const KIND_ICON = {
+  image: '🖼', spreadsheet: '📊', document: '📄', presentation: '📽',
+  pdf: '📕', text: '📝', source: '💻', audio: '🎙',
+};
+const SOURCE_EXTS = new Set(('js mjs cjs ts tsx jsx vue py rb php java c h cpp hpp cs go rs swift kt kts '
+  + 'sh bash ps1 bat cmd sql html htm css scss json jsonc yaml yml toml ini cfg xml').split(' '));
+const TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'csv', 'tsv', 'log']);
+
+function attachmentKind(file) {
+  const name = (file.name || '').toLowerCase();
+  const ext = name.includes('.') ? name.split('.').pop() : '';
+  if (file.type?.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return 'image';
+  if (ext === 'xlsx') return 'spreadsheet';
+  if (ext === 'docx') return 'document';
+  if (ext === 'pptx') return 'presentation';
+  if (ext === 'pdf') return 'pdf';
+  if (['wav', 'mp3'].includes(ext) || file.type === 'audio/wav' || file.type === 'audio/x-wav'
+    || file.type === 'audio/mpeg') return 'audio';
+  if (SOURCE_EXTS.has(ext)) return 'source';
+  if (TEXT_EXTS.has(ext) || file.type?.startsWith('text/')) return 'text';
+  return null;
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
 function addMsg(text, cls) {
   const div = document.createElement('div');
@@ -81,6 +116,7 @@ async function init() {
   $('alarmEnabled').checked = config.alarm.enabled;
   $('alarmMaxVolume').checked = config.alarm.maxVolume;
   $('alarmSeconds').value = config.alarm.seconds;
+  $('sttCommand').value = config.stt?.command || config.voice?.sttCommand || '';
   renderPerms();
   taskFolder = config.workspace || '';
   if (taskFolder) await window.kinomi.rememberWorkfolder(taskFolder).catch(() => {});
@@ -90,7 +126,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.12。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.13。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -117,6 +153,7 @@ async function saveConfigFromForm(showMessage = true) {
     maxVolume: $('alarmMaxVolume').checked,
     seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
   };
+  config.stt = { ...(config.stt || {}), command: $('sttCommand').value.trim() };
   await window.kinomi.saveConfig(config);
   if (!taskFolder && config.workspace) await setTaskFolder(config.workspace);
   else renderTaskFolder();
@@ -281,11 +318,6 @@ function renderAttachments() {
   const wrap = $('attachments');
   wrap.innerHTML = '';
   attachments.forEach((item) => {
-    const div = document.createElement('div');
-    div.className = 'thumb';
-    const img = document.createElement('img');
-    img.src = item.dataUrl;
-    img.alt = item.name;
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '×';
@@ -294,12 +326,43 @@ function renderAttachments() {
       attachments = attachments.filter((a) => a.id !== item.id);
       renderAttachments();
     };
+    if (item.kind === 'image') {
+      const div = document.createElement('div');
+      div.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.alt = item.name;
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = item.name;
+      name.title = item.name;
+      div.append(img, remove, name);
+      wrap.appendChild(div);
+      return;
+    }
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    const icon = document.createElement('span');
+    icon.className = 'icon';
+    icon.textContent = KIND_ICON[item.kind] || '📎';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
     const name = document.createElement('div');
     name.className = 'name';
     name.textContent = item.name;
     name.title = item.name;
-    div.append(img, remove, name);
-    wrap.appendChild(div);
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = `${KIND_LABEL[item.kind] || 'ファイル'} / ${formatBytes(item.size)}`;
+    meta.append(name, sub);
+    if (item.kind === 'audio') {
+      const note = document.createElement('div');
+      note.className = 'note';
+      note.textContent = AUDIO_NOTE;
+      meta.appendChild(note);
+    }
+    chip.append(icon, meta, remove);
+    wrap.appendChild(chip);
   });
 }
 
@@ -307,7 +370,7 @@ function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error || new Error('画像を読み込めませんでした'));
+    reader.onerror = () => reject(reader.error || new Error('ファイルを読み込めませんでした'));
     reader.readAsDataURL(file);
   });
 }
@@ -316,17 +379,18 @@ async function addImageFiles(fileList) {
   const files = [...(fileList || [])];
   for (const file of files) {
     if (attachments.length >= MAX_ATTACHMENTS) {
-      addMsg(`添付画像は${MAX_ATTACHMENTS}枚までです`, 'sys');
+      addMsg(`添付ファイルは${MAX_ATTACHMENTS}件までです`, 'sys');
       break;
     }
-    const looksImage = file.type?.startsWith('image/')
-      || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name || '');
-    if (!looksImage) {
-      addMsg(`画像ではないため添付しませんでした: ${file.name || '(名前なし)'}`, 'sys');
+    const kind = attachmentKind(file);
+    if (!kind) {
+      addMsg(`対応していない形式のため添付しませんでした: ${file.name || '(名前なし)'}`
+        + '（画像／xlsx・docx・pptx・pdf／テキスト／ソース／wav・mp3のみ）', 'sys');
       continue;
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      addMsg(`10MBを超えるため添付しませんでした: ${file.name}`, 'sys');
+    const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
+    if (file.size > limit) {
+      addMsg(`${formatBytes(limit)}を超えるため添付しませんでした: ${file.name}`, 'sys');
       continue;
     }
     try {
@@ -336,10 +400,12 @@ async function addImageFiles(fileList) {
         name: file.name || `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}.png`,
         mime: file.type || '',
         size: file.size,
+        kind,
         dataUrl,
       });
+      if (kind === 'audio') addMsg(AUDIO_NOTE, 'sys');
     } catch (err) {
-      addMsg(`画像を読み込めませんでした: ${err.message}`, 'sys');
+      addMsg(`ファイルを読み込めませんでした: ${err.message}`, 'sys');
     }
   }
   renderAttachments();
@@ -448,9 +514,10 @@ $('send').onclick = async () => {
   attachments = [];
   renderAttachments();
   addMsg(
-    [instruction || '添付画像を確認してください',
+    [instruction || '添付ファイルを確認してください',
       `［ワークフォルダ: ${taskFolder}］`,
-      ...sendingAttachments.map((a) => `［画像: ${a.name}］`)].join('\n'),
+      ...sendingAttachments.map((a) => `［${KIND_LABEL[a.kind] || '添付'}: ${a.name}］`
+        + (a.kind === 'audio' ? `\n※${AUDIO_NOTE}` : ''))].join('\n'),
     'me',
   );
   try {
