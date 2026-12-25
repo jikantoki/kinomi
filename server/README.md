@@ -78,6 +78,7 @@ PORT=28787 DATA_DIR=./data node server.js
 | POST | `/api/devices` | `{name, role: "execution"\|"operator"}` → `{device, deviceToken}` |
 | GET | `/api/devices` | デバイス一覧 |
 | DELETE | `/api/devices/:id` | デバイス失効（トークン無効化＋宛先中継削除） |
+| POST | `/api/chat/stream` | `{messages:[{role,content}]}` → SSE（`start`/`delta`/`done`/`error`）。admin強制LLM設定でOpenAI互換`/chat/completions` へ `stream:true` 接続しデルタを逐次中継。未設定は503、トークン使用量は週次集計へ記録 |
 | POST | `/api/relay` | `{toDeviceId, type, payload}` 宛先デバイスへ中継 |
 | GET | `/api/relay?deviceId=&markRead=true` | 未読取得（`markRead=true` で既読化、`includeRead=true` で既読含む） |
 | POST | `/api/relay/:id/read` | 個別に既読化 |
@@ -121,6 +122,15 @@ normalは自分のものだけ、adminは全ユーザーのものを閲覧・削
 中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
 （承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、
 サーバーは中身を解釈しない。
+
+### ストリーミングチャットとリバースプロキシ
+
+`POST /api/chat/stream` はSSE（`text/event-stream`）で生成デルタを逐次返す。
+WebSocketではなくSSEなのは、依存なしのNode標準サーバーで単方向配信には
+十分で、実装と運用が軽いため。応答には `X-Accel-Buffering: no` と
+`Cache-Control: no-cache, no-transform` を付ける。Apacheで中継する場合は
+バッファされると逐次表示にならないため、`ProxyPass` に
+`flushpackets=on` を付けるか、該当パスでバッファ無効化を設定すること。
 
 ## データベースとバックアップ
 

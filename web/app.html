@@ -156,6 +156,26 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .msg.user{justify-content:flex-end}
   .msg.user .bubble{background:var(--btn-gradient);color:#fff;border-bottom-right-radius:6px}
   .msg.assistant .bubble{background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:6px}
+
+  /* 生成中・送信状態のリアルタイム表示 */
+  .msg .bubble .stream-status{display:flex;align-items:center;gap:8px;color:var(--muted);
+    font-size:13px;margin-top:6px}
+  .msg .bubble .stream-status:first-child{margin-top:0}
+  .typing-dots{display:inline-flex;gap:4px}
+  .typing-dots i{width:7px;height:7px;border-radius:50%;background:var(--accent);
+    animation:typing-bounce 1.2s infinite}
+  .typing-dots i:nth-child(2){animation-delay:.15s}
+  .typing-dots i:nth-child(3){animation-delay:.3s}
+  @keyframes typing-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}
+    30%{transform:translateY(-4px);opacity:1}}
+  .stream-cursor{display:inline-block;width:8px;height:1em;vertical-align:-2px;margin-left:2px;
+    background:var(--accent);animation:stream-blink 1s steps(1) infinite}
+  @keyframes stream-blink{50%{opacity:0}}
+  .msg.status-msg .bubble{background:transparent;border:1px dashed var(--line);color:var(--muted);
+    font-size:13.5px}
+  .msg.error-msg .bubble{background:var(--red-l);border:1px solid var(--danger);color:var(--text)}
+  .msg .bubble .retry-btn{margin-top:8px;padding:6px 14px;border-radius:999px;font-weight:700}
+  .msg .bubble .stop-btn{padding:4px 12px;border-radius:999px;font-size:12.5px}
   .composer-wrap{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 32%);padding:10px 16px 16px}
   .composer{max-width:820px;margin:0 auto;background:var(--input-bg);border:1px solid var(--line);
     border-radius:22px;padding:10px 12px;box-shadow:0 8px 28px rgba(0,0,0,.12)}

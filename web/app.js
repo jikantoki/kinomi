@@ -12,6 +12,7 @@ import {
   activeServer,
   setServerSession,
 } from './servers.js';
+import { classifyInstruction } from './router.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -259,6 +260,8 @@ function renderServerControls() {
 // サーバー切替時に、前サーバーのユーザー・管理・ライブラリ等の表示を残さない。
 // トークンとデバイスIDはサーバーごとに保持したまま切り替える（消さない）。
 function resetServerScopedState() {
+  if (streamAbort) streamAbort.abort();
+  pendingStatuses = [];
   currentUser = null;
   lastPublicSettings = null;
   forcedLlmConfigured = null;
@@ -771,15 +774,64 @@ function showPanel(name) {
   $('instruction').focus();
 }
 
+// 生成中・実行デバイス待ち等のリアルタイム状態（履歴には保存しない表示専用）。
+// kind: 'stream'（SSE生成中） | 'relay'（実行デバイス経路）
+let pendingStatuses = [];
+let streamAbort = null; // 生成停止用 AbortController
+
+function elapsedText(startedAt) {
+  const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  return sec < 60 ? `${sec}秒` : `${Math.floor(sec / 60)}分${sec % 60}秒`;
+}
+
+function pendingHtml(item) {
+  const elapsed = `<span data-elapsed="${item.startedAt}">${elapsedText(item.startedAt)}</span>`;
+  if (item.kind === 'stream') {
+    if (item.state === 'error') {
+      return `<div class="msg assistant error-msg"><div class="bubble">`
+        + `${item.content ? `${escapeHtml(item.content)}\n` : ''}`
+        + `⚠ ${escapeHtml(item.error || '生成に失敗しました')}`
+        + `<br><button type="button" class="retry-btn" data-retry-stream>再送する</button>`
+        + `</div></div>`;
+    }
+    const status = item.content
+      ? `生成中… ${elapsed}`
+      : `考え中… ${elapsed}`;
+    return `<div class="msg assistant"><div class="bubble">`
+      + `<span id="streamingBubbleText">${escapeHtml(item.content)}</span>`
+      + `<span class="stream-cursor" aria-hidden="true"></span>`
+      + `<div class="stream-status"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>`
+      + `<span id="streamingStatus">${status}</span>`
+      + `<button type="button" class="stop-btn" data-stop-stream>生成を停止</button></div>`
+      + `</div></div>`;
+  }
+  // relay: 実行デバイス経路の状態
+  let text;
+  if (item.state === 'sending') text = '送信中…';
+  else if (item.state === 'done') text = `実行デバイスから完了通知を受けました（${elapsed}）`;
+  else if (item.state === 'failed') text = `実行デバイスから失敗通知を受けました（${elapsed}）`;
+  else if (item.online) {
+    text = `送信済み・実行デバイス「${item.deviceName}」で実行中…（経過 ${elapsed}）`
+      + '。承認が必要な操作は承認要求カードに出ます。';
+  } else {
+    text = `送信済み・実行デバイス待ち（オフライン）: 「${item.deviceName}」が`
+      + `オンラインになると実行されます（経過 ${elapsed}）。`;
+  }
+  return `<div class="msg assistant status-msg"><div class="bubble">`
+    + `${item.state === 'waiting' || item.state === 'sending'
+      ? '<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span> ' : ''}`
+    + `${escapeHtml(text)}</div></div>`;
+}
+
 function renderChat() {
   const history = chatHistory();
   const box = $('chatMessages');
   if (!box) return;
-  $('chatEmpty').hidden = history.length > 0;
+  $('chatEmpty').hidden = history.length > 0 || pendingStatuses.length > 0;
   box.innerHTML = history.map((m) => {
     const role = m.role === 'user' ? 'user' : 'assistant';
     return `<div class="msg ${role}"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
-  }).join('');
+  }).join('') + pendingStatuses.map(pendingHtml).join('');
   const users = history.filter((m) => m.role === 'user').slice(-12).reverse();
   $('historyList').innerHTML = users.length
     ? users.map((m) => `<button type="button" class="history-item" title="${escapeHtml(m.content)}">${escapeHtml(m.content)}</button>`).join('')
@@ -789,8 +841,22 @@ function renderChat() {
   if (typeof renderAuthControls === 'function') renderAuthControls();
 }
 
+// 経過秒数を1秒ごとに更新する（生成中・デバイス待ちの表示用）
+setInterval(() => {
+  document.querySelectorAll('[data-elapsed]').forEach((el) => {
+    el.textContent = elapsedText(Number(el.dataset.elapsed));
+  });
+  const item = pendingStatuses.find((x) => x.kind === 'stream' && x.state !== 'error');
+  const statusEl = $('streamingStatus');
+  if (item && statusEl) {
+    statusEl.textContent = `${item.content ? '生成中' : '考え中'}… ${elapsedText(item.startedAt)}`;
+  }
+}, 1000);
+
 function newChat() {
   if (!store.token) return;
+  if (streamAbort) streamAbort.abort();
+  pendingStatuses = [];
   saveChatHistory([]);
   $('instruction').value = '';
   setStatus('taskStatus', '');
@@ -871,6 +937,8 @@ async function login() {
 }
 
 function logout() {
+  if (streamAbort) streamAbort.abort();
+  pendingStatuses = [];
   // 消すのは選択中サーバーのトークンだけ（他サーバーのログイン状態は保持）。
   store.token = '';
   currentUser = null;
@@ -935,12 +1003,138 @@ async function refreshDevices() {
     : '<option value="">（デバイスなし）</option>';
 }
 
+// ---- ストリーミングチャット（雑談・質問はブラウザ単体で生成表示） ----
+// サーバーの POST /api/chat/stream（SSE）を受け、deltaを逐次描画する。
+// WebSocketではなくSSEなのは、依存なしサーバーで単方向配信には十分なため。
+async function streamChat(instruction, messages) {
+  const item = {
+    kind: 'stream', state: 'waiting', content: '',
+    startedAt: Date.now(), instruction, messages,
+  };
+  pendingStatuses = pendingStatuses.filter((x) => x.kind !== 'stream');
+  pendingStatuses.push(item);
+  renderChat();
+  setStatus('taskStatus', '生成中…');
+  const server = currentServer();
+  streamAbort = new AbortController();
+  let doneData = null;
+  let errorMessage = '';
+  try {
+    const response = await fetch(`${server.url}/api/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...(server.token ? { authorization: `Bearer ${server.token}` } : {}),
+      },
+      body: JSON.stringify({ messages }),
+      signal: streamAbort.signal,
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      let detail = text;
+      try { detail = JSON.parse(text)?.error || text; } catch { /* そのまま */ }
+      throw new Error(`${response.status}: ${detail || response.statusText}`);
+    }
+    if (!response.body) throw new Error('ストリーミング応答を受け取れませんでした');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const handleEvent = (raw) => {
+      let event = 'message';
+      const dataLines = [];
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      if (!dataLines.length) return;
+      let data = null;
+      try { data = JSON.parse(dataLines.join('\n')); } catch { return; }
+      if (event === 'delta' && typeof data.content === 'string') {
+        item.state = 'streaming';
+        item.content += data.content;
+        const el = $('streamingBubbleText');
+        if (el) el.textContent = item.content;
+        const scroll = $('chatScroll');
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+      } else if (event === 'done') {
+        doneData = data;
+        if (typeof data.content === 'string' && data.content) item.content = data.content;
+      } else if (event === 'error') {
+        errorMessage = data.message || '生成中にエラーが発生しました';
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) >= 0) {
+        handleEvent(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 2);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleEvent(buffer);
+    if (errorMessage) throw new Error(errorMessage);
+    if (!doneData) throw new Error('接続が途中で切れました（完了通知がありません）');
+    const finalText = item.content || '（空の応答でした）';
+    pendingStatuses = pendingStatuses.filter((x) => x !== item);
+    saveChatHistory([...chatHistory(), { role: 'assistant', content: finalText }]);
+    setStatus('taskStatus',
+      `生成完了（${elapsedText(item.startedAt)}${doneData.usage
+        ? ` / ${doneData.usage.totalTokens}トークン${doneData.usage.estimated ? '推定' : ''}` : ''}）`,
+      'ok');
+    log(`チャット応答完了: ${finalText.length}文字`);
+  } catch (err) {
+    item.state = 'error';
+    item.error = err.name === 'AbortError'
+      ? '生成を停止しました。'
+      : `生成に失敗しました: ${err.message}`;
+    renderChat();
+    setStatus('taskStatus', item.error, 'err');
+    log(`チャット生成失敗: ${err.message}`);
+  } finally {
+    streamAbort = null;
+  }
+}
+
 async function sendTask() {
   const instruction = $('instruction').value.trim();
   if (!instruction) throw new Error('指示を入力してください');
+  if (pendingStatuses.some((x) => x.kind === 'stream' && x.state !== 'error')) {
+    throw new Error('生成中です。完了するか「生成を停止」してから送ってください');
+  }
+  // 振り分けは既存router方針（決定的判定、迷えばworkflow）。
+  // 雑談・質問でadmin強制LLMが設定済みなら、実行デバイスを介さず
+  // ブラウザ単体でストリーミング生成する。
+  const route = classifyInstruction(instruction, {
+    hasAttachments: attachedImages.length > 0,
+  });
+  if (route.route === 'chat') {
+    if (forcedLlmConfigured === null) {
+      await refreshServerPublicState().catch(() => {});
+    }
+    if (forcedLlmConfigured === true) {
+      const messages = [
+        ...chatHistory().slice(-20)
+          .filter((m) => m.role === 'user' || m.role === 'assistant'),
+        { role: 'user', content: instruction },
+      ];
+      saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
+      $('instruction').value = '';
+      await streamChat(instruction, messages);
+      return;
+    }
+    // 強制LLM未設定なら従来どおり実行デバイス経路（未設定案内もそこで出る）
+  }
   await ensureLlmReadyForSend();
   const targetDeviceId = $('targetDevice').value || undefined;
   if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const target = (lastDevices || []).find((d) => d.id === targetDeviceId);
+  const deviceName = target?.name
+    || $('targetDevice').selectedOptions?.[0]?.textContent?.replace(/（オフライン）$/, '')
+    || targetDeviceId;
   const lib = await loadMediaLib();
   const payload = {
     ...lib.buildTaskPayload(instruction, attachedImages),
@@ -950,18 +1144,37 @@ async function sendTask() {
   // サーバーの中継ペイロード上限（既定64KB）に当たる場合は送信前に明示する
   const check = lib.checkRelayPayload(payload);
   if (!check.ok) throw new Error(check.message);
-  const result = await api('POST', '/api/relay', {
-    toDeviceId: targetDeviceId,
-    type: 'task',
-    fromDeviceId: store.deviceId || undefined,
-    payload,
-  });
-  setStatus('taskStatus', `送信しました${result?.message?.id ? ` (id: ${result.message.id})` : ''}`, 'ok');
-  log(`タスク送信: ${instruction.slice(0, 60)}${attachedImages.length ? `（画像${attachedImages.length}枚添付）` : ''}`);
+  const item = {
+    kind: 'relay', state: 'sending', startedAt: Date.now(),
+    deviceName, online: Boolean(target?.online), instruction,
+  };
+  pendingStatuses.push(item);
   saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
-  $('instruction').value = '';
-  attachedImages = [];
-  renderImageThumbs();
+  renderChat();
+  setStatus('taskStatus', '送信中…');
+  try {
+    const result = await api('POST', '/api/relay', {
+      toDeviceId: targetDeviceId,
+      type: 'task',
+      fromDeviceId: store.deviceId || undefined,
+      payload,
+    });
+    item.state = 'waiting';
+    item.messageId = result?.message?.id || '';
+    renderChat();
+    setStatus('taskStatus', item.online
+      ? `送信しました・実行デバイス「${deviceName}」で実行中…`
+      : `送信しました・実行デバイス待ち（オフライン）: 「${deviceName}」がオンラインになると実行されます`,
+    'ok');
+    log(`タスク送信: ${instruction.slice(0, 60)}${attachedImages.length ? `（画像${attachedImages.length}枚添付）` : ''}`);
+    $('instruction').value = '';
+    attachedImages = [];
+    renderImageThumbs();
+  } catch (err) {
+    pendingStatuses = pendingStatuses.filter((x) => x !== item);
+    renderChat();
+    throw err;
+  }
 }
 
 // ---- 承認要求 ----
@@ -1059,6 +1272,15 @@ async function pollRelay() {
       log(`通知: ${message.title || type || JSON.stringify(message).slice(0, 80)}`);
       if (/task\.(completed|failed)|queue\.completed/.test(type)) {
         maybeRingAlarm(`タスク通知（${type}）`);
+        const waiting = pendingStatuses.find(
+          (x) => x.kind === 'relay' && x.state === 'waiting');
+        if (waiting) {
+          waiting.state = /failed/.test(type) ? 'failed' : 'done';
+          renderChat();
+          setStatus('taskStatus',
+            waiting.state === 'done' ? 'タスク完了通知を受けました' : 'タスク失敗通知を受けました',
+            waiting.state === 'done' ? 'ok' : 'err');
+        }
       }
     }
   }
@@ -2394,6 +2616,16 @@ $('serverOpenBtn').onclick = () => {
 $('sidebarToggle').onclick = () => document.body.classList.toggle('sidebar-open');
 $('newChatBtn').onclick = newChat;
 // 履歴クリックで、その指示を入力欄へ戻して編集・再送できるようにする
+$('chatMessages').addEventListener('click', (e) => {
+  if (e.target.closest?.('[data-stop-stream]')) {
+    if (streamAbort) streamAbort.abort();
+    return;
+  }
+  if (e.target.closest?.('[data-retry-stream]')) {
+    const item = pendingStatuses.find((x) => x.kind === 'stream' && x.state === 'error');
+    if (item) streamChat(item.instruction, item.messages);
+  }
+});
 $('historyList').addEventListener('click', (e) => {
   const item = e.target.closest?.('.history-item');
   if (!item || item.disabled || !store.token) return;

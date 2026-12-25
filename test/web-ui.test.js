@@ -103,7 +103,11 @@ test('app.jsの参照IDがapp.htmlに全て存在し、ID重複がない', () =>
   const ids = [...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'ID重複なし');
   const refs = new Set([...js.matchAll(/\$\('([A-Za-z0-9_-]+)'\)/g)].map((m) => m[1]));
-  for (const id of refs) assert.ok(ids.includes(id), `#${id} が存在する`);
+  // 生成中吹き出し等の動的生成要素は、app.js内のテンプレートにid定義があればよい
+  const dynamicIds = new Set([...js.matchAll(/id="([A-Za-z0-9_-]+)"/g)].map((m) => m[1]));
+  for (const id of refs) {
+    assert.ok(ids.includes(id) || dynamicIds.has(id), `#${id} が存在する`);
+  }
 });
 
 test('サイドバー下部: 未ログイン時はログイン/作成、ログイン時のみログアウト', () => {

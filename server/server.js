@@ -67,6 +67,7 @@ export function defaultOptions() {
     vapidSubject: process.env.VAPID_SUBJECT || 'mailto:kinomi@localhost',
     // テスト注入用 (通常は未指定でグローバルfetch)
     pushFetchImpl: null,
+    llmFetchImpl: null,
   };
 }
 
@@ -165,6 +166,8 @@ function publicDevice(device) {
     role: device.role,
     createdAt: device.createdAt,
     lastSeenAt: device.lastSeenAt,
+    // 中継ポーリング等で直近90秒以内に接触があればオンライン扱い
+    online: Boolean(device.lastSeenAt && Date.now() - device.lastSeenAt < 90 * 1000),
   };
 }
 
@@ -809,6 +812,241 @@ export function createServer(options = {}) {
     }
   }
 
+
+  // --- ストリーミングチャット (SSE) ---
+  // WebSocketは依存なしのNode標準だけでは実装が重いため、単方向の
+  // 生成デルタ配信にはSSE (text/event-stream) を使う。クライアントは
+  // fetch + ReadableStream で受ける (EventSourceはPOST/認証ヘッダ不可のため)。
+  function estimateTokens(text) {
+    let cjk = 0; let other = 0;
+    for (const ch of String(text || '')) {
+      const cp = ch.codePointAt(0);
+      if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x3400 && cp <= 0x9fff)
+        || (cp >= 0xac00 && cp <= 0xd7af) || (cp >= 0xf900 && cp <= 0xfaff)) cjk += 1;
+      else other += 1;
+    }
+    return cjk + Math.ceil(other / 4);
+  }
+
+  function recordTokenUsage(userId, { promptTokens, completionTokens, model }) {
+    const now = new Date();
+    pruneTokenUsage(now);
+    const info = tokenWeekInfo(now);
+    let record = db.tokenUsage.find((r) => r.userId === userId && r.week === info.week);
+    if (!record) {
+      record = {
+        userId, week: info.week, weekStart: info.weekStart,
+        ...emptyTokenCounts(), models: {}, createdAt: Date.now(),
+      };
+      db.tokenUsage.push(record);
+    }
+    record.promptTokens += promptTokens;
+    record.completionTokens += completionTokens;
+    record.totalTokens += promptTokens + completionTokens;
+    record.requests += 1;
+    if (model) {
+      record.models = record.models || {};
+      record.models[model] = (record.models[model] || 0) + promptTokens + completionTokens;
+      record.lastModel = model;
+    }
+    record.updatedAt = Date.now();
+    store.save();
+    return tokenUsageSummary(userId, now);
+  }
+
+  function chatSystemPrompt(userId) {
+    const stored = db.userLanguages.find((r) => r.userId === userId);
+    const lang = publicAnswerLanguage(stored);
+    const tone = publicJapaneseTone(stored);
+    const langName = { ja: '日本語', en: 'English', zh: '中文', ko: '한국어' }[lang];
+    const toneText = lang === 'ja'
+      ? { keigo: '敬語で', tame: 'タメ口で', kansai: '関西弁で' }[tone] : '';
+    return [
+      'あなたはKinomi（自宅で動くAIエージェント）の対話役です。',
+      langName ? `回答は${langName}${toneText ? `（${toneText}）` : ''}で書いてください。` : '',
+      'この返答ではファイル操作やコマンド実行はできません。作業依頼には、'
+        + '実行デバイスへ指示を送るよう案内し、やったふりをしないでください。',
+      '分からないことは分からないと言い、事実を捏造しないでください。',
+    ].filter(Boolean).join('\n');
+  }
+
+  async function handleChatStream(req, res) {
+    const auth = authenticate(req); // 認証必須（セッション/デバイストークン）
+    const body = await readJsonBody(req, opts.maxBodyBytes);
+    let messages = body.messages;
+    if (!Array.isArray(messages) && typeof body.instruction === 'string') {
+      messages = [{ role: 'user', content: body.instruction }];
+    }
+    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 100) {
+      throw new HttpError(400, 'invalid', 'messages（1〜100件の配列）が必要です');
+    }
+    let totalChars = 0;
+    const clean = messages.map((m) => {
+      const role = ['system', 'user', 'assistant'].includes(m?.role) ? m.role : null;
+      const content = typeof m?.content === 'string' ? m.content : null;
+      if (!role || content === null) {
+        throw new HttpError(400, 'invalid', 'messages の各要素には role と content（文字列）が必要です');
+      }
+      totalChars += content.length;
+      return { role, content };
+    });
+    if (totalChars > 200_000) {
+      throw new HttpError(413, 'payload_too_large', 'messages の合計が大きすぎます');
+    }
+    if (!clean.some((m) => m.role === 'user')) {
+      throw new HttpError(400, 'invalid', 'user メッセージが必要です');
+    }
+
+    const baseUrl = typeof setting('llmBaseUrl') === 'string'
+      ? setting('llmBaseUrl').trim().replace(/\/+$/, '') : '';
+    const model = typeof setting('llmModel') === 'string' ? setting('llmModel').trim() : '';
+    const apiKey = typeof setting('llmApiKey') === 'string' ? setting('llmApiKey') : '';
+    if (!setting('llmForceEnabled') || !baseUrl || !model) {
+      throw new HttpError(503, 'llm_not_configured',
+        'LLMがまだ設定されていません。管理者は 設定→管理者タブ で'
+        + 'OpenAI互換APIのエンドポイントとモデルを設定してください。');
+    }
+    const summaryBefore = tokenUsageSummary(auth.user.id);
+    if (summaryBefore.exceeded) {
+      throw new HttpError(429, 'token_limit_exceeded',
+        `今週のトークン上限（${summaryBefore.limit}）を超えています。`);
+    }
+
+    const upstreamMessages = clean.some((m) => m.role === 'system')
+      ? clean
+      : [{ role: 'system', content: chatSystemPrompt(auth.user.id) }, ...clean];
+    const temperature = Number.isFinite(body.temperature)
+      ? Math.min(2, Math.max(0, body.temperature)) : 0.7;
+
+    const fetchImpl = opts.llmFetchImpl || fetch;
+    const controller = new AbortController();
+    let clientGone = false;
+    req.on('close', () => { clientGone = true; controller.abort(); });
+
+    let upstream;
+    try {
+      upstream = await fetchImpl(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          messages: upstreamMessages,
+          temperature,
+          stream: true,
+          stream_options: { include_usage: true },
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (clientGone) return;
+      throw new HttpError(502, 'llm_unreachable',
+        `LLMサーバーへ接続できませんでした（${baseUrl}）: ${err.message}`);
+    }
+    if (!upstream.ok) {
+      const detail = (await upstream.text().catch(() => '')).slice(0, 500);
+      throw new HttpError(502, 'llm_error',
+        `LLM APIエラー ${upstream.status}: ${apiKey ? detail.split(apiKey).join('***') : detail}`);
+    }
+
+    // SSE開始。Apache等のリバースプロキシでバッファされないよう
+    // X-Accel-Buffering: no と no-transform を付け、デルタ毎に flush する。
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    });
+    const send = (event, data) => {
+      if (clientGone || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (typeof res.flush === 'function') res.flush();
+    };
+    const heartbeat = setInterval(() => {
+      if (!clientGone && !res.writableEnded) res.write(': ping\n\n');
+    }, 15_000);
+    heartbeat.unref?.();
+
+    const startedAt = Date.now();
+    let content = '';
+    let usage = null;
+    let upstreamModel = model;
+    send('start', { model, startedAt });
+    try {
+      const contentType = upstream.headers?.get?.('content-type') || '';
+      if (!contentType.includes('text/event-stream') && upstream.body == null) {
+        // ストリーム非対応サーバーの一括JSON応答もデルタ1件として中継する
+        const data = await upstream.json();
+        content = data.choices?.[0]?.message?.content || '';
+        usage = data.usage || null;
+        upstreamModel = data.model || model;
+        if (content) send('delta', { content });
+      } else {
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const handleLine = (line) => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) return;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') return;
+          let chunk;
+          try { chunk = JSON.parse(payload); } catch { return; }
+          if (chunk.model) upstreamModel = chunk.model;
+          if (chunk.usage) usage = chunk.usage;
+          const delta = chunk.choices?.[0]?.delta?.content
+            ?? chunk.choices?.[0]?.message?.content ?? '';
+          if (typeof delta === 'string' && delta) {
+            content += delta;
+            send('delta', { content: delta });
+          }
+        };
+        for await (const part of upstream.body) {
+          buffer += decoder.decode(part, { stream: true });
+          let idx;
+          while ((idx = buffer.indexOf('\n')) >= 0) {
+            handleLine(buffer.slice(0, idx));
+            buffer = buffer.slice(idx + 1);
+          }
+          if (clientGone) break;
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) handleLine(buffer);
+      }
+      const promptTokens = Number.isFinite(usage?.prompt_tokens)
+        ? usage.prompt_tokens
+        : estimateTokens(upstreamMessages.map((m) => m.content).join('\n'));
+      const completionTokens = Number.isFinite(usage?.completion_tokens)
+        ? usage.completion_tokens : estimateTokens(content);
+      const recorded = recordTokenUsage(auth.user.id, {
+        promptTokens, completionTokens, model: upstreamModel,
+      });
+      send('done', {
+        content,
+        model: upstreamModel,
+        usage: {
+          promptTokens, completionTokens,
+          totalTokens: promptTokens + completionTokens,
+          estimated: !usage,
+        },
+        weekly: recorded,
+        elapsedMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      if (!clientGone) {
+        send('error', { message: `生成中にエラーが発生しました: ${err.message}` });
+      }
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
+    }
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
@@ -919,6 +1157,11 @@ export function createServer(options = {}) {
       });
     }
 
+    // --- ストリーミングチャット (SSE) ---
+    if (method === 'POST' && pathname === '/api/chat/stream') {
+      return handleChatStream(req, res);
+    }
+
     // --- デバイス ---
     if (method === 'POST' && pathname === '/api/devices') {
       const auth = authenticate(req);
@@ -991,8 +1234,9 @@ export function createServer(options = {}) {
       if (auth.via === 'device' && auth.device.id !== deviceId) {
         throw new HttpError(403, 'forbidden', '他デバイス宛の中継は取得できません');
       }
-      const owned = db.devices.some((d) => d.id === deviceId && d.userId === auth.user.id);
-      if (!owned) throw new HttpError(404, 'not_found', 'デバイスが見つかりません');
+      const ownedDevice = db.devices.find((d) => d.id === deviceId && d.userId === auth.user.id);
+      if (!ownedDevice) throw new HttpError(404, 'not_found', 'デバイスが見つかりません');
+      ownedDevice.lastSeenAt = Date.now();
       const includeRead = url.searchParams.get('includeRead') === 'true';
       const markRead = url.searchParams.get('markRead') === 'true';
       const messages = db.relay
