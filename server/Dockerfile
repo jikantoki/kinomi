@@ -1,13 +1,15 @@
-FROM node:22-alpine
+# node:sqlite (保存層) を確実に使うため Node 24 系を使う
+FROM node:24-alpine
 
 # ビルドコンテキストはリポジトリルート (docker-compose.yml 参照)。
 # server.js と web/ (紹介ページ・チャットページ) の両方をイメージに含める。
 WORKDIR /app
 COPY server/server.js ./server.js
 COPY server/push.js ./push.js
+COPY server/db.js ./db.js
 COPY web ./web
 
-# データは volume (/data) に置く。非root (node) で動かす。
+# データ (kinomi.db / WAL) は volume (/data) に置く。非root (node) で動かす。
 RUN mkdir -p /data && chown -R node:node /data /app
 USER node
 

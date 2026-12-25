@@ -77,10 +77,15 @@ async function api(method, path, body) {
   if (!response.ok) {
     const detail = (payload && typeof payload === 'object' && (payload.error || payload.message))
       || (typeof payload === 'string' ? payload : '') || response.statusText;
-    throw new Error(`${response.status}: ${detail}`);
+    const err = new Error(`${response.status}: ${detail}`);
+    err.status = response.status;
+    err.body = payload;
+    throw err;
   }
   if (payload && typeof payload === 'object' && !Array.isArray(payload)
-      && 'data' in payload && Object.keys(payload).length <= 3) return payload.data;
+      && 'data' in payload && Object.keys(payload).length <= 3
+      // 同期レコード { data, updatedAt, version } は剥がさない
+      && !('updatedAt' in payload) && !('version' in payload)) return payload.data;
   return payload;
 }
 
@@ -114,6 +119,8 @@ async function login() {
 function logout() {
   store.token = '';
   currentUser = null;
+  // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
+  if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
   $('adminSection').hidden = true;
   $('librarySection').hidden = true;
   $('notifySection').hidden = true;
@@ -932,6 +939,10 @@ async function refreshNotifySection() {
   $('scheduleSection').hidden = !show;
   if (!show) return;
   renderScheduleList();
+  // ログイン時・起動時（トークン保持時）にサーバーからpullする
+  await pullScheduleSync().catch((e) => {
+    setStatus('scheduleStatus', `同期失敗（ローカル保持）: ${e.message}`, 'err');
+  });
   await loadNotifySettings();
   await loadAnswerLanguage().catch((e) => setStatus('languageStatus', e.message, 'err'));
   await refreshPushState();
@@ -1064,13 +1075,164 @@ async function disablePush() {
   await refreshPushState();
 }
 
-// スケジュール/リマインド: サーバー同期API未接続のためlocalStorage表示のみ
+// スケジュール/リマインド: サーバー同期（/api/me/sync/reminders|schedules）。
+// ローカル（localStorage）はキャッシュ兼オフライン保持。ログイン時にpull、
+// 変更時にデバウンスpush。失敗時はローカル保持＋その旨を表示する。
+// 競合は updatedAt の新しい方を採用し、競合したことを表示する。
+const SCHEDULE_SYNC_KINDS = { reminder: 'reminders', schedule: 'schedules' };
+let scheduleSyncTimer = null;
+const scheduleSyncPending = new Set();
+
 function localScheduleItems() {
   try { return JSON.parse(localStorage.getItem('kinomi.scheduleItems') || '[]'); }
   catch { return []; }
 }
 function saveLocalScheduleItems(items) {
   localStorage.setItem('kinomi.scheduleItems', JSON.stringify(items));
+}
+function scheduleSyncMeta() {
+  try { return JSON.parse(localStorage.getItem('kinomi.scheduleSyncMeta') || '{}'); }
+  catch { return {}; }
+}
+function saveScheduleSyncMeta(meta) {
+  localStorage.setItem('kinomi.scheduleSyncMeta', JSON.stringify(meta));
+}
+function clearScheduleSyncLocal() {
+  if (scheduleSyncTimer) clearTimeout(scheduleSyncTimer);
+  scheduleSyncTimer = null;
+  scheduleSyncPending.clear();
+  localStorage.removeItem('kinomi.scheduleItems');
+  localStorage.removeItem('kinomi.scheduleSyncMeta');
+}
+function itemsForSyncKind(kind) {
+  const itemKind = kind === 'schedules' ? 'schedule' : 'reminder';
+  return localScheduleItems().filter((i) => (i.kind === 'schedule' ? 'schedule' : 'reminder') === itemKind);
+}
+function replaceItemsForSyncKind(kind, items) {
+  const itemKind = kind === 'schedules' ? 'schedule' : 'reminder';
+  const others = localScheduleItems()
+    .filter((i) => (i.kind === 'schedule' ? 'schedule' : 'reminder') !== itemKind);
+  const normalized = (Array.isArray(items) ? items : [])
+    .map((i) => ({ ...i, kind: itemKind }));
+  saveLocalScheduleItems([...others, ...normalized]);
+}
+function syncRecordOf(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const rec = payload.current && typeof payload.current === 'object' ? payload.current : payload;
+  if (!('data' in rec) && !('version' in rec) && !('updatedAt' in rec)) return null;
+  return { data: rec.data ?? null, updatedAt: rec.updatedAt || null, version: rec.version ?? null };
+}
+
+async function pullScheduleSync() {
+  if (!store.token) return;
+  const meta = scheduleSyncMeta();
+  const notes = [];
+  for (const kind of ['reminders', 'schedules']) {
+    try {
+      const record = syncRecordOf(await api('GET', `/api/me/sync/${kind}`));
+      const local = itemsForSyncKind(kind);
+      const localUpdatedAt = meta[kind]?.localUpdatedAt || null;
+      if (!record || record.data === null || record.data === undefined) {
+        if (local.length) scheduleSyncPending.add(kind); // 初回push
+        continue;
+      }
+      const serverTime = record.updatedAt ? Date.parse(record.updatedAt) : null;
+      const localTime = localUpdatedAt ? Date.parse(localUpdatedAt) : null;
+      if (JSON.stringify(local) === JSON.stringify(record.data)) {
+        meta[kind] = { version: record.version, updatedAt: record.updatedAt, localUpdatedAt: record.updatedAt, dirty: false };
+      } else if (local.length && localTime && (!serverTime || localTime > serverTime)) {
+        meta[kind] = { ...(meta[kind] || {}), version: record.version };
+        scheduleSyncPending.add(kind);
+        notes.push('競合: ローカルの新しい方を採用');
+      } else {
+        replaceItemsForSyncKind(kind, record.data);
+        meta[kind] = { version: record.version, updatedAt: record.updatedAt, localUpdatedAt: record.updatedAt, dirty: false };
+        if (local.length && localTime) notes.push('競合: サーバーの新しい方を採用');
+      }
+    } catch (err) {
+      notes.push(`同期失敗（ローカル保持）: ${err.message}`);
+    }
+  }
+  saveScheduleSyncMeta(meta);
+  await renderScheduleList();
+  if (scheduleSyncPending.size) await pushScheduleSync();
+  else if (notes.length) {
+    setStatus('scheduleStatus', notes.join(' / '), notes.some((n) => n.includes('失敗')) ? 'err' : 'ok');
+  } else {
+    setStatus('scheduleStatus', 'サーバーと同期済み', 'ok');
+  }
+}
+
+async function pushScheduleSync() {
+  if (!store.token || !scheduleSyncPending.size) return;
+  const kinds = [...scheduleSyncPending];
+  scheduleSyncPending.clear();
+  const meta = scheduleSyncMeta();
+  const notes = [];
+  for (const kind of kinds) {
+    const localUpdatedAt = meta[kind]?.localUpdatedAt || new Date().toISOString();
+    try {
+      const record = syncRecordOf(await api('PUT', `/api/me/sync/${kind}`, {
+        data: itemsForSyncKind(kind),
+        ...(meta[kind]?.version !== undefined && meta[kind]?.version !== null
+          ? { version: meta[kind].version } : {}),
+        updatedAt: localUpdatedAt,
+      }));
+      meta[kind] = {
+        version: record?.version ?? meta[kind]?.version ?? null,
+        updatedAt: record?.updatedAt || localUpdatedAt,
+        localUpdatedAt, dirty: false,
+      };
+    } catch (err) {
+      const current = err.status === 409 ? syncRecordOf(err.body) : null;
+      if (current) {
+        const serverTime = current.updatedAt ? Date.parse(current.updatedAt) : null;
+        const localTime = Date.parse(localUpdatedAt);
+        if (localTime && (!serverTime || localTime > serverTime)) {
+          // ローカルが新しい: サーバーのversionで1回だけ再送
+          try {
+            const record = syncRecordOf(await api('PUT', `/api/me/sync/${kind}`, {
+              data: itemsForSyncKind(kind), version: current.version, updatedAt: localUpdatedAt,
+            }));
+            meta[kind] = { version: record?.version ?? null, updatedAt: record?.updatedAt || localUpdatedAt, localUpdatedAt, dirty: false };
+            notes.push('競合: ローカルの新しい方を採用');
+            continue;
+          } catch (retryErr) {
+            notes.push(`同期失敗（ローカル保持）: ${retryErr.message}`);
+          }
+        } else {
+          replaceItemsForSyncKind(kind, current.data);
+          meta[kind] = { version: current.version, updatedAt: current.updatedAt, localUpdatedAt: current.updatedAt, dirty: false };
+          notes.push('競合: サーバーの新しい方を採用');
+          continue;
+        }
+      } else {
+        notes.push(`同期失敗（ローカル保持）: ${err.message}`);
+      }
+      meta[kind] = { ...(meta[kind] || {}), localUpdatedAt, dirty: true };
+    }
+  }
+  saveScheduleSyncMeta(meta);
+  await renderScheduleList();
+  if (notes.length) {
+    setStatus('scheduleStatus', notes.join(' / '), notes.some((n) => n.includes('失敗')) ? 'err' : 'ok');
+  } else {
+    setStatus('scheduleStatus', 'サーバーと同期済み', 'ok');
+  }
+}
+
+// 変更時: ローカル保存済みの前提で、対象kindをデバウンスpush予約する。
+function notifyScheduleChanged(itemKind) {
+  const kind = SCHEDULE_SYNC_KINDS[itemKind] || 'reminders';
+  const meta = scheduleSyncMeta();
+  meta[kind] = { ...(meta[kind] || {}), localUpdatedAt: new Date().toISOString(), dirty: true };
+  saveScheduleSyncMeta(meta);
+  scheduleSyncPending.add(kind);
+  if (scheduleSyncTimer) clearTimeout(scheduleSyncTimer);
+  scheduleSyncTimer = setTimeout(() => {
+    scheduleSyncTimer = null;
+    pushScheduleSync().catch((e) => setStatus('scheduleStatus', `同期失敗（ローカル保持）: ${e.message}`, 'err'));
+  }, 800);
 }
 
 async function renderScheduleList() {
@@ -1079,7 +1241,7 @@ async function renderScheduleList() {
   const list = $('scheduleList');
   list.innerHTML = '';
   if (!items.length) {
-    list.innerHTML = '<li class="empty">まだありません（ローカル保存分のみ表示）</li>';
+    list.innerHTML = '<li class="empty">まだありません</li>';
     return;
   }
   for (const item of items) {
@@ -1098,6 +1260,7 @@ async function renderScheduleList() {
         (i.id === item.id ? { ...i, done: !item.done } : i));
       saveLocalScheduleItems(all);
       renderScheduleList();
+      notifyScheduleChanged(item.kind);
     };
     const delBtn = document.createElement('button');
     delBtn.className = 'danger';
@@ -1105,6 +1268,7 @@ async function renderScheduleList() {
     delBtn.onclick = () => {
       saveLocalScheduleItems(localScheduleItems().filter((i) => i.id !== item.id));
       renderScheduleList();
+      notifyScheduleChanged(item.kind);
     };
     row.append(doneBtn, delBtn);
     li.append(title, row);
@@ -1127,8 +1291,9 @@ async function addScheduleItem() {
   saveLocalScheduleItems(items);
   $('scheduleTitle').value = '';
   $('scheduleAt').value = '';
-  setStatus('scheduleStatus', '追加しました（ローカル保存）', 'ok');
+  setStatus('scheduleStatus', '追加しました（同期中…）', 'ok');
   await renderScheduleList();
+  notifyScheduleChanged($('scheduleKind').value);
 }
 
 // ---- admin: プッシュ通知セットアップ導線 ----

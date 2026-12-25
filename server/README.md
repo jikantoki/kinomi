@@ -9,7 +9,10 @@ Windowsが実行ノード、Android/ブラウザは操作クライアント、�
 Cloudflare Tunnel 等のリバースプロキシ経由で出す前提（下記「公開」参照）。
 静的配信だけ止めたい場合は `SERVE_WEB=false`。
 
-- 依存なし（Node標準 `node:http` のみ）。データは `DATA_DIR/db.json` に保存
+- 依存なし（Node標準のみ）。データは `DATA_DIR/kinomi.db`（`node:sqlite`、WAL）に保存。
+  `node:sqlite` が使えない古いNodeでは従来の `db.json` に自動フォールバックし、
+  その旨がログに出る。既存の `db.json` は初回起動時に自動移行され、
+  `db.json.migrated` として残る（下記「データベースとバックアップ」）
 - パスワードは scrypt ハッシュ、セッション/デバイストークンは SHA-256 ハッシュで保存
   （平文はDBに残らない。デバイストークンは登録応答でのみ返る）
 - 肥大化対策: ノウハウ1件32KB・アカウント合計上限、中継ペイロード上限、
@@ -42,7 +45,7 @@ PORT=8787 DATA_DIR=./data node server.js
 | 変数 | 既定値 | 意味 |
 |---|---|---|
 | `PORT` | `8787` | 待ち受けポート |
-| `DATA_DIR` | `./data`（Dockerでは `/data`） | `db.json` の置き場所 |
+| `DATA_DIR` | `./data`（Dockerでは `/data`） | `kinomi.db` の置き場所 |
 | `ALLOW_SIGNUP` | `true` | 新規登録の可否 |
 | `MAX_BODY_BYTES` | `262144` | JSONボディ上限 |
 | `RELAY_RETENTION_DAYS` | `7` | 中継メッセージの保持日数 |
@@ -51,6 +54,8 @@ PORT=8787 DATA_DIR=./data node server.js
 | `KNOWHOW_MAX_ITEM_BYTES` | `32768` | ノウハウ1件の上限 |
 | `KNOWHOW_MAX_TOTAL_BYTES` | `10485760` | ノウハウ合計上限 |
 | `SESSION_TTL_DAYS` | `30` | ログインセッション期限 |
+| `KINOMI_DB_BACKEND` | `auto` | 保存層。`auto`/`sqlite` はSQLite（使えなければJSONへフォールバック）、`json` は従来JSON固定 |
+| `SYNC_MAX_BYTES` | `1048576` | ユーザー毎同期データ1kindあたりの上限（1MB） |
 | `ADMIN_USERNAME` | （なし） | このユーザー名の登録/既存ユーザーをadminにする |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | （なし） | Google連携用。admin設定画面からも登録可（そちらが優先） |
 | `SERVE_WEB` | `true` | `web/` の静的配信（紹介ページ・チャットページ）。`false` でAPIのみ |
@@ -86,7 +91,9 @@ PORT=8787 DATA_DIR=./data node server.js
 | DELETE | `/api/library/:id` | ライブラリ削除（他人のものは404） |
 | GET | `/api/admin/library?type=&userId=` | 全ユーザーのライブラリ閲覧（admin専用、`ownerUsername` 付き） |
 | DELETE | `/api/admin/library/:id` | 他ユーザーのライブラリ削除（admin専用） |
-| GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBファイルサイズ） |
+| GET | `/api/me/sync/:kind` | ユーザー毎同期データ取得（kind: `reminders`/`schedules`/`memory`/`settings`）→ `{data, items?, updatedAt, version}` |
+| PUT | `/api/me/sync/:kind` | 同期データ保存 `{data または items, version?, updatedAt?}`。古い版は409で現在値を返す。settingsの秘密キーは除去 |
+| GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBバックエンド/ファイルサイズ） |
 | GET | `/api/admin/settings` | サーバー設定取得（admin専用。Googleシークレットは `hasGoogleClientSecret` のみ） |
 | PUT | `/api/admin/settings` | サーバー設定変更（admin専用、環境変数より優先） |
 | GET | `/api/admin/users` | ユーザー一覧（admin専用、role付き） |
@@ -95,7 +102,7 @@ PORT=8787 DATA_DIR=./data node server.js
 ユーザーロールは `admin` / `normal` の2種。**最初の登録ユーザーが自動でadmin**になる。
 `ADMIN_USERNAME` を指定すると、そのユーザー名もadminになる。
 サーバー設定（`allowSignup`、ノウハウ上限、中継保持日数・件数上限、
-GoogleクライアントID/シークレット）は `db.json` の `settings` に保存され、
+GoogleクライアントID/シークレット）はDBの `settings` テーブルに保存され、
 環境変数より優先される。`googleClientSecret` はPUTで空文字なら変更なし、
 `null` で削除。設定変更は再起動なしで即時反映される
 （`allowSignup=false` にすればその場で新規登録が403になる）。
@@ -114,6 +121,54 @@ normalは自分のものだけ、adminは全ユーザーのものを閲覧・削
 中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
 （承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、
 サーバーは中身を解釈しない。
+
+## データベースとバックアップ
+
+保存層は `server/db.js`。既定は `DATA_DIR/kinomi.db`（Node標準 `node:sqlite`、WAL）で、
+users / sessions / devices / relay / knowhow / library / settings /
+push_subscriptions / notify_settings / user_languages / token_usage /
+token_limits / sync_data の各テーブルに保存される（識別用カラム＋JSONカラム）。
+
+- **旧 `db.json` からの移行**: `kinomi.db` が空で `db.json` がある初回起動時に
+  自動で取り込み、旧ファイルは `db.json.migrated` にリネームして残す。
+  両方ある場合はSQLite側を正とし、`db.json` は触らない（警告ログが出る）。
+  移行後は `db.json.migrated` を確認してから削除してよい。
+- **JSONフォールバック**: `node:sqlite` が使えない環境（古いNode等）では
+  従来どおり `db.json` に保存し、フォールバックした旨をログに明示する。
+  `KINOMI_DB_BACKEND=json` で明示的にJSON固定もできる（その場合 `kinomi.db`
+  があっても読まれない）。
+- **バックアップ**: サーバー停止中に `kinomi.db` をコピーするのが確実。
+  稼働中に取る場合は `kinomi.db`・`kinomi.db-wal`・`kinomi.db-shm` の
+  3ファイルをまとめてコピーする（WALに未反映分が残るため）。
+  Dockerでは volume `kinomi-data` が実体。復元は停止中に差し替えて再起動。
+
+```sh
+# 例: Docker volume からバックアップを取る (停止してから)
+cd server && docker compose stop
+docker run --rm -v kinomi-data:/data -v "$PWD":/backup alpine \
+  cp /data/kinomi.db /backup/kinomi-$(date +%Y%m%d).db
+docker compose start
+```
+
+## ユーザー毎データ同期
+
+`GET/PUT /api/me/sync/:kind`（kind: `reminders` / `schedules` / `memory` /
+`settings`）で、リマインド・スケジュール・長期メモリ・設定をユーザー毎に
+サーバー保存できる。別デバイスで同じアカウントにログインすれば同じ状態になる。
+セッション/デバイストークンのどちらでも使える。
+
+- GET は `{kind, data, items（dataが配列のとき）, updatedAt, version}`。
+  未保存なら空データ・`version: 0`・`updatedAt: null`。
+- PUT は `{data または items, version?, updatedAt?}`。`version` は前回取得した版
+  （楽観ロック）で、現在の版と違えば **409** で現在値（`current`）を返す。
+  `version` が無く `updatedAt` が保存済みより古い場合も409。
+  どちらも付けなければ最終書き込み優先。成功すると `version` が1増え、
+  `updatedAt` はサーバー時刻で単調増加する。
+- 1kindあたり上限1MB（`SYNC_MAX_BYTES`）。超えると413。
+- `settings` は `apiKey` / `token` / `password` / `secret` 系のキーを
+  サーバー側でも再帰的に除去してから保存する（除去したキーは応答の
+  `strippedSecretKeys` に出る）。`weeklyTokenLimit` のような秘密でない
+  キーは残る。秘密情報そのものは各デバイスのローカル設定に置くこと。
 
 ## 公開（https://kinomi.enoki.xyz）
 
@@ -165,14 +220,13 @@ Tunnel の ingress でホスト名をそこへ向ける。
   再登録する（失効は即時）。
 - 大きなデータ（スクショ・差分・ログ全文）は中継にもノウハウにも入れない。
   クライアント側に置いて、パスやコミットSHAなどの参照だけを送る。
-- バックアップは `db.json`（volume `kinomi-data`）をコピーするだけ。
-  復元は停止中に差し替えて再起動。
+- バックアップは下記「データベースとバックアップ」参照。
 
 ## 未確認事項
 
 - Docker実機でのビルド・起動・volume永続化は未確認（この環境にDockerがないため）。
   `docker compose up -d --build` 後に `/healthz` と再起動後のデータ保持を確認すること。
-- 同時書き込みは単一プロセス前提（JSONファイル保存）。複数インスタンスで
-  同じ `DATA_DIR` を共有しないこと。規模が要るようになったらSQLite/PostgreSQLへ移行。
+- 同時書き込みは単一プロセス前提（SQLite WAL）。複数インスタンスで
+  同じ `DATA_DIR` を共有しないこと。規模が要るようになったらPostgreSQLへ移行。
 - ログイン試行のレート制限・二要素認証は未実装。公開範囲を絞る前提の最小構成。
 - プッシュ通知（FCM等）は未接続。現状はクライアントのポーリングで中継を取得する想定。

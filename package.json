@@ -13,5 +13,5 @@
     "server": "node server/server.js"
   },
   "type": "module",
-  "version": "0.24.0"
+  "version": "0.25.0"
 }

@@ -85,7 +85,7 @@ test('signup → login → me', async () => {
   assert.equal(me.json.via, 'session');
 
   // パスワード平文・トークン平文がDBに残っていない
-  const raw = fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8');
+  const raw = ['kinomi.db','kinomi.db-wal','db.json'].map((f)=>{try{return fs.readFileSync(path.join(dataDir,f),'latin1')}catch{return ''}}).join('');
   assert.ok(!raw.includes('password-123'));
   assert.ok(!raw.includes(sessionToken));
 });
@@ -118,7 +118,7 @@ test('デバイス登録・一覧', async () => {
   });
   assert.equal(forbidden.status, 403);
 
-  const raw = fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8');
+  const raw = ['kinomi.db','kinomi.db-wal','db.json'].map((f)=>{try{return fs.readFileSync(path.join(dataDir,f),'latin1')}catch{return ''}}).join('');
   assert.ok(!raw.includes(windowsToken));
 });
 

@@ -42,7 +42,9 @@ function normalizeBaseUrl(baseUrl) {
 
 function unwrap(payload) {
   if (payload && typeof payload === 'object' && !Array.isArray(payload)
-      && 'data' in payload && Object.keys(payload).length <= 3) {
+      && 'data' in payload && Object.keys(payload).length <= 3
+      // 同期レコード { data, updatedAt, version } は data 本体が中身なので剥がさない
+      && !('updatedAt' in payload) && !('version' in payload)) {
     return payload.data;
   }
   return payload;
@@ -320,6 +322,28 @@ export function createRemoteClient({
     getKnowhow(id) {
       if (!id) throw new RemoteError('ノウハウIDが必要です');
       return request('GET', `/api/knowhow/${encodeURIComponent(id)}`);
+    },
+
+    /**
+     * ユーザー毎データの同期取得（v0.25）。
+     * kind: reminders|schedules|memory|settings
+     * -> { data, updatedAt, version }
+     */
+    getSync(kind) {
+      if (!kind) throw new RemoteError('sync kindが必要です');
+      return request('GET', `/api/me/sync/${encodeURIComponent(kind)}`);
+    },
+
+    /**
+     * ユーザー毎データの同期保存。version は前回取得した版（楽観ロック）。
+     * 競合時は 409 の RemoteError（body に現在値）になる。
+     */
+    putSync(kind, data, version, updatedAt) {
+      if (!kind) throw new RemoteError('sync kindが必要です');
+      const body = { data: data ?? null };
+      if (version !== undefined && version !== null) body.version = version;
+      if (updatedAt) body.updatedAt = updatedAt;
+      return request('PUT', `/api/me/sync/${encodeURIComponent(kind)}`, { body });
     },
 
     /**

@@ -1,9 +1,10 @@
 // Kinomi アカウントサーバー (v0.4、静的Web配信はv0.16)
 // 薄い中継サーバー: アカウント / デバイス登録 / 指示・承認の中継 / ノウハウ共有。
 // あわせて web/ (紹介ページ・チャットページ) を静的配信する (SERVE_WEB=false で無効化)。
-// ハーネス本体やLLM推論はここでは動かさない。依存なし (node:http のみ)。
-// データは DATA_DIR/db.json に保存する。肥大化対策として
-// サイズ上限・保持期限・使用量APIを持つ。
+// ハーネス本体やLLM推論はここでは動かさない。依存なし (Node標準のみ)。
+// データは DATA_DIR/kinomi.db (node:sqlite, WAL) に保存する (v0.25)。
+// node:sqlite が使えない環境では従来の db.json にフォールバックする (server/db.js)。
+// 肥大化対策としてサイズ上限・保持期限・使用量APIを持つ。
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendPushToSubscriptions, isVapidConfigured, generateVapidKeys } from './push.js';
+import { createStore, SYNC_KINDS, stripSecretKeys } from './db.js';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -43,6 +45,10 @@ export function defaultOptions() {
     libraryMaxItemBytes: envInt('LIBRARY_MAX_ITEM_BYTES', 64 * 1024),
     libraryMaxPerUser: envInt('LIBRARY_MAX_PER_USER', 200),
     sessionTtlDays: envInt('SESSION_TTL_DAYS', 30),
+    // 保存層: auto (SQLite、不可ならJSON) | sqlite | json
+    dbBackend: process.env.KINOMI_DB_BACKEND || 'auto',
+    // ユーザー毎同期データ (reminders/schedules/memory/settings) の1件あたり上限
+    syncMaxBytes: envInt('SYNC_MAX_BYTES', 1024 * 1024),
     serveWeb: envBool('SERVE_WEB', true),
     webDir: process.env.WEB_DIR || '',
     adminUsername: process.env.ADMIN_USERNAME || '',
@@ -58,35 +64,7 @@ export function defaultOptions() {
 }
 
 // ---------- ストア ----------
-
-function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [], userLanguages: [], tokenUsage: [], tokenLimits: [] };
-}
-
-class Store {
-  constructor(dataDir) {
-    this.dataDir = dataDir;
-    this.file = path.join(dataDir, 'db.json');
-    fs.mkdirSync(dataDir, { recursive: true });
-    if (fs.existsSync(this.file)) {
-      const raw = fs.readFileSync(this.file, 'utf8');
-      this.db = raw.trim() ? { ...emptyDb(), ...JSON.parse(raw) } : emptyDb();
-    } else {
-      this.db = emptyDb();
-      this.save();
-    }
-  }
-
-  save() {
-    const tmp = `${this.file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(this.db));
-    fs.renameSync(tmp, this.file);
-  }
-
-  fileSize() {
-    try { return fs.statSync(this.file).size; } catch { return 0; }
-  }
-}
+// 保存層は server/db.js (SQLite / JSONフォールバック)。db オブジェクトの形は従来どおり。
 
 // ---------- 認証まわり ----------
 
@@ -564,7 +542,7 @@ function serveStatic(req, res, pathname, webRoot) {
 export function createServer(options = {}) {
   const opts = { ...defaultOptions(), ...options };
   const webRoot = resolveWebDir(opts.webDir);
-  const store = new Store(opts.dataDir);
+  const store = createStore(opts.dataDir, { backend: opts.dbBackend });
   const db = store.db;
   db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
   if (!Array.isArray(db.library)) db.library = [];
@@ -573,6 +551,7 @@ export function createServer(options = {}) {
   if (!Array.isArray(db.userLanguages)) db.userLanguages = [];
   if (!Array.isArray(db.tokenUsage)) db.tokenUsage = [];
   if (!Array.isArray(db.tokenLimits)) db.tokenLimits = [];
+  if (!Array.isArray(db.syncData)) db.syncData = [];
   // VAPID鍵はadmin設定 (db.settings) が環境変数より優先
   function currentVapid() {
     return {
@@ -1134,6 +1113,111 @@ export function createServer(options = {}) {
       return sendJson(res, 200, publicLanguageSettings(stored));
     }
 
+    // --- ユーザー毎データ同期 (v0.25) ---
+    // reminders / schedules / memory / settings をユーザー毎に保存し、
+    // 別デバイスのログインで同じ状態にできるようにする。
+    // PUT の version は「前回取得した版」(楽観ロック)。古い版・古い updatedAt
+    // での更新は 409 で現在値を返す。version/updatedAt を付けないPUTは
+    // 最終書き込み優先 (競合検出なし)。
+    // settings は秘密キー (apiKey/token/password/secret系) をサーバー側でも除去する。
+    const syncMatch = /^\/api\/me\/sync\/([^/]+)$/.exec(pathname);
+    if (syncMatch && (method === 'GET' || method === 'PUT')) {
+      const auth = authenticate(req); // セッション/デバイストークン両対応
+      const kind = decodeURIComponent(syncMatch[1]);
+      if (!SYNC_KINDS.includes(kind)) {
+        throw new HttpError(400, 'invalid',
+          `kind は ${SYNC_KINDS.join(' / ')} のいずれかです`);
+      }
+      const emptyData = () => (kind === 'settings' ? {} : []);
+      const stored = db.syncData.find(
+        (r) => r.userId === auth.user.id && r.kind === kind);
+      const publicSync = (record) => {
+        const data = record ? record.data : emptyData();
+        return {
+          kind,
+          data,
+          ...(Array.isArray(data) ? { items: data } : {}),
+          updatedAt: record ? record.updatedAt : null,
+          version: record ? record.version : 0,
+        };
+      };
+
+      if (method === 'GET') {
+        return sendJson(res, 200, publicSync(stored));
+      }
+
+      // 同期データは通常ボディ上限 (256KB) より大きい 1MB まで受け付ける
+      const body = await readJsonBody(
+        req, Math.max(opts.maxBodyBytes, opts.syncMaxBytes + 64 * 1024));
+      if (!isPlainObject(body) || (body.data === undefined && body.items === undefined)) {
+        throw new HttpError(400, 'invalid', 'data (または items) が必要です');
+      }
+      let data = body.data !== undefined ? body.data : body.items;
+      if (data === null) data = emptyData();
+      if (kind === 'settings' && !isPlainObject(data)) {
+        throw new HttpError(400, 'invalid', 'settings の data はJSONオブジェクトで指定してください');
+      }
+      if (kind !== 'settings' && !Array.isArray(data) && !isPlainObject(data)) {
+        throw new HttpError(400, 'invalid',
+          `${kind} の data は配列 (items) かJSONオブジェクトで指定してください`);
+      }
+
+      let strippedSecretKeys = [];
+      if (kind === 'settings') {
+        const stripped = stripSecretKeys(data);
+        data = stripped.value;
+        strippedSecretKeys = stripped.removed;
+      }
+
+      const size = Buffer.byteLength(JSON.stringify(data));
+      if (size > opts.syncMaxBytes) {
+        throw new HttpError(413, 'sync_too_large',
+          `同期データ (${kind}) が上限 (${opts.syncMaxBytes} bytes) を超えています`);
+      }
+
+      const currentVersion = stored ? stored.version : 0;
+      const clientVersion = body.version ?? body.baseVersion;
+      if (clientVersion !== undefined && clientVersion !== null
+        && (!Number.isInteger(clientVersion) || clientVersion < 0)) {
+        throw new HttpError(400, 'invalid', 'version は0以上の整数で指定してください');
+      }
+      let clientUpdatedAt = null;
+      if (body.updatedAt !== undefined && body.updatedAt !== null) {
+        clientUpdatedAt = typeof body.updatedAt === 'number'
+          ? body.updatedAt : Date.parse(String(body.updatedAt));
+        if (!Number.isFinite(clientUpdatedAt)) {
+          throw new HttpError(400, 'invalid', 'updatedAt は時刻 (ms数値かISO文字列) で指定してください');
+        }
+      }
+      const conflict = stored && (
+        (clientVersion !== undefined && clientVersion !== null
+          && clientVersion !== currentVersion)
+        || ((clientVersion === undefined || clientVersion === null)
+          && clientUpdatedAt !== null && clientUpdatedAt < stored.updatedAt));
+      if (conflict) {
+        return sendJson(res, 409, {
+          error: '同期データが他のデバイスで更新されています。現在値を取得し直してください',
+          code: 'sync_conflict',
+          current: publicSync(stored),
+          ...publicSync(stored),
+        });
+      }
+
+      const now = Date.now();
+      // updatedAt はサーバー時刻で単調増加させる (クライアント時計のずれ対策)
+      const updatedAt = stored && now <= stored.updatedAt ? stored.updatedAt + 1 : now;
+      const record = stored || { userId: auth.user.id, kind };
+      record.data = data;
+      record.version = currentVersion + 1;
+      record.updatedAt = updatedAt;
+      if (!stored) db.syncData.push(record);
+      store.save();
+      return sendJson(res, stored ? 200 : 201, {
+        ...publicSync(record),
+        ...(strippedSecretKeys.length ? { strippedSecretKeys } : {}),
+      });
+    }
+
     // --- 週次トークン使用量 (v0.21) ---
     if (method === 'POST' && pathname === '/api/usage/tokens') {
       const auth = authenticate(req); // セッション/デバイストークン両対応
@@ -1635,6 +1719,16 @@ export function createServer(options = {}) {
             maxPerUser: opts.libraryMaxPerUser,
           },
           pushSubscriptions: { count: mine(db.pushSubscriptions).length },
+          sync: {
+            kinds: mine(db.syncData).map((r) => ({
+              kind: r.kind,
+              bytes: Buffer.byteLength(JSON.stringify(r.data ?? null)),
+              version: r.version,
+              updatedAt: r.updatedAt,
+            })),
+            maxBytesPerKind: opts.syncMaxBytes,
+          },
+          databaseBackend: store.backend,
           databaseFileBytes: store.fileSize(),
         },
       });
@@ -1655,6 +1749,8 @@ export function createServer(options = {}) {
     });
   });
   server.kinomiOptions = opts;
+  server.kinomiStore = store;
+  server.on('close', () => store.close());
   return server;
 }
 
@@ -1662,7 +1758,7 @@ export function startServer(options = {}) {
   const opts = { ...defaultOptions(), ...options };
   const server = createServer(opts);
   server.listen(opts.port, () => {
-    console.log(`[kinomi-server] listening on :${opts.port} dataDir=${opts.dataDir} signup=${opts.allowSignup ? 'on' : 'off'} web=${opts.serveWeb ? resolveWebDir(opts.webDir) : 'off'}`);
+    console.log(`[kinomi-server] listening on :${opts.port} dataDir=${opts.dataDir} db=${server.kinomiStore.backend} signup=${opts.allowSignup ? 'on' : 'off'} web=${opts.serveWeb ? resolveWebDir(opts.webDir) : 'off'}`);
   });
   return server;
 }
