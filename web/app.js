@@ -777,7 +777,7 @@ function openDialog(name) {
 }
 
 function showPanel(name) {
-  document.body.classList.remove('sidebar-open');
+  setSidebarOpen(false);
   document.querySelectorAll('[data-nav]').forEach((b) =>
     b.classList.toggle('active', b.dataset.nav === name));
   if (name !== 'chat') { openDialog(name); return; }
@@ -2770,7 +2770,90 @@ $('serverOpenBtn').onclick = () => {
   $('serverDetails').open = true;
   renderAuthView();
 };
-$('sidebarToggle').onclick = () => document.body.classList.toggle('sidebar-open');
+// ---- モバイル: サイドバーのスワイプ開閉 ----
+// 判定は純粋関数に切り出し、テスト可能にする。
+const SIDEBAR_SWIPE_EDGE_PX = 24; // 閉じているときに開ける左端の幅
+const SIDEBAR_SWIPE_VELOCITY = 0.45; // px/ms。これ以上速ければ距離が短くても開閉する
+function isHorizontalSwipe(dx, dy) {
+  return Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy) * 1.25;
+}
+function sidebarSwipeOffset(open, dx, width) {
+  // 指に追従させる translateX(px)。開: 0〜-width、閉: -width〜0
+  const clamped = Math.max(-width, Math.min(0, (open ? 0 : -width) + dx));
+  return clamped;
+}
+function sidebarSwipeDecision({ open, dx, dy, velocityX, width }) {
+  if (!isHorizontalSwipe(dx, dy)) return 'ignore';
+  const threshold = width / 3;
+  if (open) {
+    return (dx <= -threshold || (dx <= -24 && velocityX <= -SIDEBAR_SWIPE_VELOCITY))
+      ? 'close' : 'return';
+  }
+  return (dx >= threshold || (dx >= 24 && velocityX >= SIDEBAR_SWIPE_VELOCITY))
+    ? 'open' : 'return';
+}
+function setSidebarOpen(open) {
+  document.body.classList.toggle('sidebar-open', open);
+  $('sidebarToggle').setAttribute('aria-expanded', String(open));
+}
+function initSidebarSwipe() {
+  const sidebar = $('sidebar');
+  const backdrop = $('sidebarBackdrop');
+  const mobile = () => window.matchMedia('(max-width:820px)').matches;
+  let drag = null;
+  const finish = (decision) => {
+    document.body.classList.remove('sidebar-dragging');
+    sidebar.style.transform = '';
+    backdrop.style.opacity = '';
+    if (decision === 'close') setSidebarOpen(false);
+    else if (decision === 'open') setSidebarOpen(true);
+    drag = null;
+  };
+  document.addEventListener('touchstart', (e) => {
+    if (!mobile() || e.touches.length !== 1) return;
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.touches[0];
+    const open = document.body.classList.contains('sidebar-open');
+    if (!open && t.clientX > SIDEBAR_SWIPE_EDGE_PX) return;
+    drag = {
+      open, startX: t.clientX, startY: t.clientY, dx: 0, dy: 0,
+      startedAt: performance.now(), horizontal: false,
+      width: sidebar.getBoundingClientRect().width || 264,
+    };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!drag || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    drag.dx = t.clientX - drag.startX;
+    drag.dy = t.clientY - drag.startY;
+    if (!drag.horizontal) {
+      // 縦方向が優勢ならスクロールに譲って追跡をやめる
+      if (Math.abs(drag.dy) >= 10 && Math.abs(drag.dy) >= Math.abs(drag.dx)) { drag = null; return; }
+      if (!isHorizontalSwipe(drag.dx, drag.dy)) return;
+      drag.horizontal = true;
+      document.body.classList.add('sidebar-dragging');
+    }
+    e.preventDefault();
+    const offset = sidebarSwipeOffset(drag.open, drag.dx, drag.width);
+    sidebar.style.transform = `translateX(${offset}px)`;
+    backdrop.style.opacity = String(Math.max(0, Math.min(1, 1 + offset / drag.width)));
+  }, { passive: false });
+  const end = () => {
+    if (!drag) return;
+    if (!drag.horizontal) { drag = null; return; }
+    const elapsed = Math.max(1, performance.now() - drag.startedAt);
+    finish(sidebarSwipeDecision({
+      open: drag.open, dx: drag.dx, dy: drag.dy,
+      velocityX: drag.dx / elapsed, width: drag.width,
+    }));
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', () => { if (drag?.horizontal) finish('return'); else drag = null; }, { passive: true });
+  backdrop.addEventListener('click', () => setSidebarOpen(false));
+}
+$('sidebarToggle').onclick = () =>
+  setSidebarOpen(!document.body.classList.contains('sidebar-open'));
+initSidebarSwipe();
 $('newChatBtn').onclick = newChat;
 // 履歴クリックで、その指示を入力欄へ戻して編集・再送できるようにする
 $('chatMessages').addEventListener('click', async (e) => {

@@ -319,3 +319,37 @@ test('LLM未設定バナー判定: 未設定かつ実行デバイス不在のと
   api2.renderLlmSetupBanner();
   assert.equal(els.llmSetupBanner.hidden, true);
 });
+
+test('モバイルサイドバー: スワイプ判定（閾値・速度・縦スクロール優先）', () => {
+  const start = js.indexOf('const SIDEBAR_SWIPE_EDGE_PX');
+  const end = js.indexOf('function setSidebarOpen');
+  assert.ok(start >= 0 && end > start);
+  const api = new Function(`${js.slice(start, end)};
+    return { isHorizontalSwipe, sidebarSwipeOffset, sidebarSwipeDecision };`)();
+  const W = 264;
+  // 開いている状態: 幅の1/3以上の左スワイプで閉じる、未満は戻る
+  assert.equal(api.sidebarSwipeDecision({ open: true, dx: -100, dy: 5, velocityX: -0.2, width: W }), 'close');
+  assert.equal(api.sidebarSwipeDecision({ open: true, dx: -50, dy: 5, velocityX: -0.2, width: W }), 'return');
+  // 速いフリックは距離が短くても閉じる
+  assert.equal(api.sidebarSwipeDecision({ open: true, dx: -40, dy: 2, velocityX: -0.8, width: W }), 'close');
+  // 閉じている状態: 右スワイプで開く
+  assert.equal(api.sidebarSwipeDecision({ open: false, dx: 100, dy: 5, velocityX: 0.2, width: W }), 'open');
+  assert.equal(api.sidebarSwipeDecision({ open: false, dx: 40, dy: 2, velocityX: 0.9, width: W }), 'open');
+  assert.equal(api.sidebarSwipeDecision({ open: false, dx: 50, dy: 5, velocityX: 0.2, width: W }), 'return');
+  // 縦方向が優勢ならスワイプ判定しない（スクロール優先）
+  assert.equal(api.sidebarSwipeDecision({ open: true, dx: -100, dy: -120, velocityX: -1, width: W }), 'ignore');
+  assert.equal(api.isHorizontalSwipe(30, 10), true);
+  assert.equal(api.isHorizontalSwipe(10, 30), false);
+  // 追従オフセットは範囲内に収まる
+  assert.equal(api.sidebarSwipeOffset(true, -100, W), -100);
+  assert.equal(api.sidebarSwipeOffset(true, 50, W), 0);
+  assert.equal(api.sidebarSwipeOffset(true, -999, W), -W);
+  assert.equal(api.sidebarSwipeOffset(false, 100, W), 100 - W);
+  assert.equal(api.sidebarSwipeOffset(false, 999, W), 0);
+  // 配線: 背景タップで閉じる・左端スワイプ・モバイル幅のみ
+  assert.match(html, /id="sidebarBackdrop"/);
+  assert.match(js, /backdrop\.addEventListener\('click', \(\) => setSidebarOpen\(false\)\)/);
+  assert.match(js, /t\.clientX > SIDEBAR_SWIPE_EDGE_PX/);
+  assert.match(js, /matchMedia\('\(max-width:820px\)'\)/);
+  assert.match(html, /body\.sidebar-dragging \.sidebar\{transition:none\}/);
+});

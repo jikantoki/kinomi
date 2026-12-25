@@ -247,10 +247,16 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .auth-links{margin-top:18px;font-size:13px;display:flex;gap:16px;justify-content:center}
   .auth-links a{color:var(--muted)}
   .auth-close{position:absolute;top:14px;right:16px}
+  .sidebar-backdrop{display:none}
   @media (max-width:820px){
     .sidebar{position:fixed;z-index:30;top:52px;bottom:0;left:0;transform:translateX(-105%);
-      transition:transform .22s;box-shadow:8px 0 30px rgba(0,0,0,.18)}
+      transition:transform .22s;box-shadow:8px 0 30px rgba(0,0,0,.18);touch-action:pan-y;will-change:transform}
     body.sidebar-open .sidebar{transform:none}
+    body.sidebar-dragging .sidebar{transition:none}
+    .sidebar-backdrop{display:block;position:fixed;z-index:29;top:52px;right:0;bottom:0;left:0;
+      background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .22s}
+    body.sidebar-open .sidebar-backdrop{opacity:1;pointer-events:auto}
+    body.sidebar-dragging .sidebar-backdrop{transition:none;pointer-events:auto}
     .msg .bubble{max-width:92%}
   }
   @media (min-width:821px){ #sidebarToggle{display:none} }
@@ -273,7 +279,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 </head>
 <body>
 <header class="topbar">
-  <button id="sidebarToggle" class="icon-btn" type="button" aria-label="メニューを開閉">☰</button>
+  <button id="sidebarToggle" class="icon-btn" type="button" aria-label="メニューを開閉" aria-expanded="false" aria-controls="sidebar">☰</button>
   <span class="brand"><img src="/icons/icon-192.png" alt="" width="28" height="28" style="border-radius:7px">Kinomi</span>
   <label class="model-picker" title="使用モデル（admin強制設定がある場合は固定）">
     <select id="modelSelect" aria-label="モデル選択" data-auth-required>
@@ -351,6 +357,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 
 <div class="layout">
 
+<div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 <aside class="sidebar" id="sidebar">
   <button id="newChatBtn" class="primary new-chat" type="button" data-auth-required>＋ 新規チャット</button>
   <div class="side-label">履歴</div>
