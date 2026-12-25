@@ -85,12 +85,22 @@
   .folder-new{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .folder-new input{flex:1;min-width:160px}
   .folder-new .parent{font-size:12px;color:var(--sub);word-break:break-all}
+  .approve .desc{font-weight:700;margin-top:6px;line-height:1.55}
+  .cmd-history{margin-top:9px;border-top:1px solid var(--line);padding-top:7px}
+  .cmd-history>summary{cursor:pointer;font-weight:700;font-size:12.5px;color:var(--green-d)}
+  .cmd-entry{border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin-top:7px;background:#fff}
+  .cmd-entry>summary{cursor:pointer;line-height:1.55;word-break:break-word}
+  .cmd-entry.running{border-color:#e3c98f;background:#fdf6e3}
+  .cmd-entry.failed,.cmd-entry.denied{border-color:#e5c4bc}
+  .cmd-entry .elapsed{color:var(--amber);font-weight:700}
+  .cmd-entry .cmdline{font-family:Consolas,monospace;font-size:12px;background:var(--bg);border-radius:7px;padding:6px 8px;margin:7px 0;word-break:break-all;white-space:pre-wrap}
+  .cmd-entry pre{font-family:Consolas,monospace;font-size:11.5px;background:#26312a;color:#e8f0e4;border-radius:7px;padding:8px;margin:7px 0 2px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto}
 </style>
 </head>
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.22</small></div>
+    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.23</small></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
       <div class="folder-bar">

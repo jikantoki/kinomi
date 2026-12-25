@@ -426,11 +426,11 @@ async function startTask(payload) {
     history: Array.isArray(request.history) ? request.history : [],
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
-    requestApproval: ({ command, purpose, reasons, cwd }) => new Promise((resolve) => {
+    requestApproval: ({ command, purpose, description, reasons, cwd }) => new Promise((resolve) => {
       const id = Math.random().toString(36).slice(2);
       pendingApprovals.set(id, resolve);
       win.webContents.send('approval:request', {
-        id, command, purpose, reasons, cwd,
+        id, command, purpose, description: description || '', reasons, cwd,
         timeoutMs: config.approvalTimeoutMs,
       });
     }),

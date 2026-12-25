@@ -39,6 +39,7 @@ const SYSTEM_PROMPT = `あなたはKinomi、自宅LLMで動くコーディング
 - 1ターンにツールは1つだけ呼ぶ
 - 「承知しました」「以下がコードです」等の前置き・会話文は不要。ツール呼び出しのみを行う
 - create_file / apply_patch にはファイル内容そのものだけを渡す。説明文・コードフェンスで包まない
+- run_command には description（何をするコマンドか・意図を1文）を必ず付ける。欠けていると実行されず差し戻される
 - 推測で書かず、ファイルを読んでから書く
 - 同じ失敗を繰り返さない。失敗したら原因を考え、材料を増やすかやり方を変える
 - 完了条件を満たすまで粘る。ただし検証証拠なしに「完了」と言わない
@@ -52,6 +53,16 @@ const CHAT_SYSTEM_PROMPT = `あなたはKinomi、自宅で動くAIエージェ�
 - 現在時刻・天気・最新情報など、その場で確認できないことは確認できないと正直に言ってください
 
 ${HONESTY_RULES}`;
+
+// コマンド説明（description）の言語もユーザーの回答言語設定に合わせる。
+function commandDescriptionInstruction(language) {
+  const target = normalizeLanguage(language);
+  const lang = target === 'auto' ? 'ユーザーの指示文の言語' : languageName(target);
+  return `\n- run_command の description は${lang}で、何をするコマンドか・意図が分かる1文で書く`
+    + '\n- コミットメッセージは、過去のコミット履歴があればその記載方法（言語・形式・prefix等）に合わせ、'
+    + `履歴が無ければ${lang}で作成する。コミット前に必ず git log --oneline -20`
+    + '（description:「過去のコミットメッセージの形式を確認する」）で形式を確認してからコミットする';
+}
 
 // コード内コメントの言語もユーザーの回答言語設定に合わせる。
 function commentLanguageInstruction(language) {
@@ -171,6 +182,7 @@ export function createTaskState(instruction) {
     steps: 0,
     retries: 0,
     changedFiles: [],
+    commandHistory: [],
     evidence: [],
     failures: [],
     phaseSummaries: {},
@@ -303,6 +315,7 @@ export async function runTask({
   if (!state.tokenUsage) {
     state.tokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 };
   }
+  if (!Array.isArray(state.commandHistory)) state.commandHistory = [];
   const limit = normalizeWeeklyTokenLimit(weeklyTokenLimit);
   const nowFn = typeof now === 'function' ? now : () => (now instanceof Date ? now : new Date());
   // 上限も報告先も無い場合は集計ファイルへ書かない（無限運用で副作用を増やさない）。
@@ -344,7 +357,7 @@ export async function runTask({
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs, platformInfo });
   const messages = [
-    { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language) + commentLanguageInstruction(language) },
+    { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language) + commentLanguageInstruction(language) + commandDescriptionInstruction(language) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
   const seenCalls = new Map();
@@ -467,14 +480,58 @@ export async function runTask({
       return state;
     }
 
+    // run_command は description（意図の1文）必須。欠けていたら実行せず差し戻す。
+    if (call.name === 'run_command' && !String(call.args.description || '').trim()) {
+      const reason = 'エラー: run_command には description（何をするコマンドか・意図をユーザーの回答言語で1文）が必須です。'
+        + 'description を付けて同じコマンドを呼び直してください。コマンドは実行していません';
+      const entry = {
+        command: String(call.args.command || ''),
+        description: '',
+        purpose: call.args.purpose || 'other',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        exitCode: null,
+        output: reason,
+        status: 'denied',
+      };
+      state.commandHistory.push(entry);
+      reply(reason);
+      emit('command', { command: structuredClone(entry) });
+      emit('tool', { name: call.name, ok: false, output: reason.slice(0, 500) });
+      continue;
+    }
+
     // 通常ツール実行 + 停滞検出
     const callKey = crypto.createHash('sha256')
       .update(call.name + JSON.stringify(call.args)).digest('hex');
+    // コマンド履歴: 開始時点で running として記録し、UIが実行中表示できるようにする。
+    let historyEntry = null;
+    if (call.name === 'run_command') {
+      historyEntry = {
+        command: String(call.args.command || ''),
+        description: String(call.args.description || '').trim(),
+        purpose: call.args.purpose || 'other',
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        exitCode: null,
+        output: '',
+        status: 'running',
+      };
+      state.commandHistory.push(historyEntry);
+      emit('command', { command: structuredClone(historyEntry) });
+    }
     let result;
     try {
       result = await tools[call.name](call.args);
     } catch (err) {
       result = { ok: false, output: `エラー: ${err.message}` };
+    }
+    if (historyEntry) {
+      historyEntry.finishedAt = new Date().toISOString();
+      historyEntry.exitCode = result.exitCode ?? null;
+      historyEntry.output = String(result.output || '').slice(0, 4000);
+      historyEntry.status = result.denied ? 'denied' : result.ok ? 'done' : 'failed';
+      emit('command', { command: structuredClone(historyEntry) });
     }
     if (result.changedFile && !state.changedFiles.includes(result.changedFile)) {
       state.changedFiles.push(result.changedFile);
@@ -482,16 +539,20 @@ export async function runTask({
     if (call.name === 'run_command' && call.args.purpose === 'verify') {
       state.evidence.push({
         command: call.args.command,
+        description: String(call.args.description || '').trim(),
         exitCode: result.exitCode,
         ok: result.ok,
         at: new Date().toISOString(),
       });
-      if (!result.ok) {
+      if (!result.ok && !result.denied) {
         state.failures.push({ command: call.args.command, output: result.output.slice(0, 1000) });
       }
     }
     reply(result.output);
-    emit('tool', { name: call.name, ok: result.ok, output: result.output.slice(0, 500) });
+    emit('tool', {
+      name: call.name, ok: result.ok, output: result.output.slice(0, 500),
+      ...(call.name === 'run_command' ? { description: historyEntry.description } : {}),
+    });
 
     const resultKey = callKey + ':' + crypto.createHash('sha256').update(result.output).digest('hex');
     const repeats = (seenCalls.get(resultKey) || 0) + 1;

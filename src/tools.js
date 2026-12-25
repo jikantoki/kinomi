@@ -65,23 +65,26 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       : { ok: false, unsupported: true, output: `${platformInfo.capabilities.guiNote}。GUI確認は未確認として報告してください` };
   }
 
-  async function runCommand({ command, purpose = 'other' }) {
+  async function runCommand({ command, purpose = 'other', description = '' }) {
+    // description は「何をするコマンドか・意図」の1文（ユーザー言語）。
+    // 必須チェックと差し戻しは agent 側で行い、ここでは承認・結果へ引き継ぐ。
+    const desc = String(description || '').trim();
     const verdict = decideCommand(command, permissionSettings);
     if (verdict.decision === 'deny') {
-      return { ok: false, denied: true, exitCode: null, output: `権限設定により拒否: ${verdict.reasons.join(' / ')}`, verdict };
+      return { ok: false, denied: true, exitCode: null, description: desc, output: `権限設定により拒否: ${verdict.reasons.join(' / ')}`, verdict };
     }
     if (verdict.decision === 'prompt') {
       if (!requestApproval) {
-        return { ok: false, denied: true, exitCode: null, output: `承認が必要ですが承認手段がありません: ${verdict.reasons.join(' / ')}`, verdict };
+        return { ok: false, denied: true, exitCode: null, description: desc, output: `承認が必要ですが承認手段がありません: ${verdict.reasons.join(' / ')}`, verdict };
       }
       let timer;
       const approved = await Promise.race([
-        requestApproval({ command, purpose, reasons: verdict.reasons, cwd: root }),
+        requestApproval({ command, purpose, description: desc, reasons: verdict.reasons, cwd: root }),
         new Promise((resolve) => { timer = setTimeout(() => resolve(false), approvalTimeoutMs); }),
       ]);
       clearTimeout(timer);
       if (!approved) {
-        return { ok: false, denied: true, exitCode: null, output: '承認されなかったため実行しませんでした（自動拒否含む）', verdict };
+        return { ok: false, denied: true, exitCode: null, description: desc, output: '承認されなかったため実行しませんでした（自動拒否含む）', verdict };
       }
     }
     // 判定したシェル（Windows: PowerShell / macOS: zsh等 / Linux: bash等）で実行する。
@@ -94,6 +97,7 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
           resolve({
             ok: exitCode === 0,
             exitCode,
+            description: desc,
             output: truncate([stdout, stderr].filter(Boolean).join('\n')),
             verdict,
             shell: platformInfo.shell.kind,
@@ -310,14 +314,18 @@ export const TOOL_DEFS = {
     type: 'function',
     function: {
       name: 'run_command',
-      description: 'ワークスペースでコマンドを実行する。実行シェルはシステムプロンプトの実行環境に従う。purpose=verify は検証証拠として記録される',
+      description: 'ワークスペースでコマンドを実行する。実行シェルはシステムプロンプトの実行環境に従う。purpose=verify は検証証拠として記録される。description（何をするコマンドか・意図の1文）は必須で、欠けていると実行せず差し戻される',
       parameters: {
         type: 'object',
         properties: {
           command: { type: 'string' },
+          description: {
+            type: 'string',
+            description: '必須。このコマンドが何をするか・意図を、ユーザーの回答言語で1文で書く（例:「テストを実行して修正が通るか確認する」）。承認カードとコマンド履歴に表示される',
+          },
           purpose: { type: 'string', enum: ['verify', 'other'] },
         },
-        required: ['command'],
+        required: ['command', 'description'],
       },
     },
   },

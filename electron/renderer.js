@@ -68,10 +68,56 @@ function phaseHtml(current) {
     `<span class="${i < idx ? 'done' : i === idx ? 'now' : ''}">${PHASE_LABEL[p]}</span>`).join('')}</div>`;
 }
 
+const CMD_STATUS_LABEL = { running: '▶ 実行中', done: '✓ 完了', failed: '✗ 失敗', denied: '⛔ 拒否' };
+
+function formatElapsed(startedAt, finishedAt) {
+  const start = new Date(startedAt).getTime();
+  if (!Number.isFinite(start)) return '';
+  const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
+  const sec = Math.max(0, Math.floor((end - start) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function commandHistoryHtml(state, openState) {
+  const history = Array.isArray(state.commandHistory) ? state.commandHistory : [];
+  if (!history.length) return '';
+  const entries = history.map((c, i) => {
+    const key = `${i}:${c.startedAt}`;
+    const running = c.status === 'running';
+    const exit = c.exitCode === null || c.exitCode === undefined ? '' : ` / exit ${c.exitCode}`;
+    const elapsed = running
+      ? ` <span class="elapsed" data-elapsed-since="${escapeHtml(c.startedAt)}">経過 ${formatElapsed(c.startedAt)}</span>`
+      : c.finishedAt ? ` / ${formatElapsed(c.startedAt, c.finishedAt)}` : '';
+    return `<details class="cmd-entry ${escapeHtml(c.status || '')}" data-cmd-key="${escapeHtml(key)}"${openState.entries.has(key) ? ' open' : ''}>
+      <summary>${CMD_STATUS_LABEL[c.status] || escapeHtml(c.status || '')} ${escapeHtml(c.description || '(説明なし)')}${exit}${elapsed}</summary>
+      <div class="cmdline">${escapeHtml(c.command || '')}</div>
+      <div class="m">目的: ${c.purpose === 'verify' ? '検証' : 'その他'} / 開始: ${new Date(c.startedAt).toLocaleString('ja-JP')}${c.finishedAt ? ` / 終了: ${new Date(c.finishedAt).toLocaleString('ja-JP')}` : ''}</div>
+      ${c.output ? `<pre>${escapeHtml(c.output)}</pre>` : '<div class="m">出力なし</div>'}
+    </details>`;
+  }).join('');
+  const runningCount = history.filter((c) => c.status === 'running').length;
+  return `<details class="cmd-history" id="cmdHistory"${openState.history ? ' open' : ''}>
+    <summary>コマンド履歴（${history.length}件${runningCount ? ` / 実行中${runningCount}件` : ''}）</summary>
+    ${entries}
+  </details>`;
+}
+
 function renderCurrent(state) {
   if (!state) return;
+  // 再描画でアコーディオンが閉じないよう、開閉状態を引き継ぐ。
+  const prevHistory = document.querySelector('#current .cmd-history');
+  const openState = {
+    history: Boolean(prevHistory?.open),
+    entries: new Set([...document.querySelectorAll('#current .cmd-entry[open]')]
+      .map((el) => el.dataset.cmdKey)),
+  };
   const evidence = state.evidence.map((e) =>
-    `<div class="m">検証: ${escapeHtml(e.command)} → exit ${e.exitCode}</div>`).join('');
+    `<div class="m">検証: ${escapeHtml(e.description || e.command)} → exit ${e.exitCode}</div>`).join('');
   $('current').innerHTML = `<div class="task">
     <div class="t">${escapeHtml(state.instruction)}</div>
     ${phaseHtml(state.phase)}
@@ -79,8 +125,16 @@ function renderCurrent(state) {
     ${state.workspace ? `<div class="m">ワークフォルダ: ${escapeHtml(state.workspace)}</div>` : ''}
     <div class="m">変更: ${state.changedFiles.join(', ') || 'なし'}</div>
     ${evidence}
+    ${commandHistoryHtml(state, openState)}
   </div>`;
 }
+
+// 実行中コマンドの経過時間を1秒ごとに更新する（再描画はしない）。
+setInterval(() => {
+  document.querySelectorAll('[data-elapsed-since]').forEach((el) => {
+    el.textContent = `経過 ${formatElapsed(el.dataset.elapsedSince)}`;
+  });
+}, 1000);
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -133,7 +187,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.22。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.23。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -591,7 +645,7 @@ window.kinomi.onTaskEvent((event) => {
   if (event.keepAwakeStatus) renderKeepAwakeStatus(event.keepAwakeStatus);
   if (event.type === 'phase') addMsg(`フェーズ: ${PHASE_LABEL[event.phase]} ${event.summary || ''}`, 'sys');
   if (event.type === 'tool') {
-    addMsg(`${event.ok ? '✓' : '✗'} ${event.name}`, 'sys');
+    addMsg(`${event.ok ? '✓' : '✗'} ${event.name}${event.description ? `: ${event.description}` : ''}`, 'sys');
     if (event.ok && event.name === 'gui_screenshot') {
       refreshScreenshots()
         .then(async (items) => {
@@ -611,6 +665,7 @@ window.kinomi.onApprovalRequest((req) => {
   div.className = 'task approve';
   const deadline = Date.now() + req.timeoutMs;
   div.innerHTML = `<div class="t">承認リクエスト</div>
+    ${req.description ? `<div class="desc">意図: ${escapeHtml(req.description)}</div>` : ''}
     <div class="cmd">${escapeHtml(req.command)}</div>
     <div class="m">理由: ${escapeHtml(req.reasons.join(' / '))}<br>
     作業フォルダ: ${escapeHtml(req.cwd)}<br>

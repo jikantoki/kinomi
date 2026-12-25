@@ -56,7 +56,7 @@ test('E2E: 調査→計画→実装→検証→納品', async () => {
     { name: 'set_phase', args: { phase: 'implement', summary: 'return a + b に直す' } },
     { name: 'apply_patch', args: { path: 'calc.js', oldText: 'return a - b;', newText: 'return a + b;' } },
     { name: 'set_phase', args: { phase: 'verify', summary: 'check.mjsで検証' } },
-    { name: 'run_command', args: { command: 'node check.mjs', purpose: 'verify' } },
+    { name: 'run_command', args: { command: 'node check.mjs', purpose: 'verify', description: 'check.mjsで検証する' } },
     { name: 'finish', args: { summary: 'addを足し算に修正し、検証OK', unverified: [] } },
   ]);
 
