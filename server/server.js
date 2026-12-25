@@ -1,5 +1,6 @@
-// Kinomi アカウントサーバー (v0.4)
+// Kinomi アカウントサーバー (v0.4、静的Web配信はv0.16)
 // 薄い中継サーバー: アカウント / デバイス登録 / 指示・承認の中継 / ノウハウ共有。
+// あわせて web/ (紹介ページ・チャットページ) を静的配信する (SERVE_WEB=false で無効化)。
 // ハーネス本体やLLM推論はここでは動かさない。依存なし (node:http のみ)。
 // データは DATA_DIR/db.json に保存する。肥大化対策として
 // サイズ上限・保持期限・使用量APIを持つ。
@@ -9,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -41,6 +42,8 @@ export function defaultOptions() {
     libraryMaxItemBytes: envInt('LIBRARY_MAX_ITEM_BYTES', 64 * 1024),
     libraryMaxPerUser: envInt('LIBRARY_MAX_PER_USER', 200),
     sessionTtlDays: envInt('SESSION_TTL_DAYS', 30),
+    serveWeb: envBool('SERVE_WEB', true),
+    webDir: process.env.WEB_DIR || '',
     adminUsername: process.env.ADMIN_USERNAME || '',
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
@@ -258,10 +261,122 @@ function validateLibraryItem({ type, name, description, content }) {
   }
 }
 
+
+// ---------- 静的Web配信 (web/) ----------
+
+const STATIC_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+// web/ の場所を解決する。明示指定 (WEB_DIR / options.webDir) が最優先。
+// Dockerイメージ内は server.js と同階層の web/、リポジトリ内は ../web。
+function resolveWebDir(explicit) {
+  if (explicit) return path.resolve(explicit);
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.join(here, 'web'),
+    path.join(here, '..', 'web'),
+    path.join(process.cwd(), 'web'),
+  ];
+  return candidates.find((dir) => {
+    try { return fs.statSync(dir).isDirectory(); } catch { return false; }
+  }) || candidates[1];
+}
+
+// GET/HEAD の静的配信。配信したら true、対象外なら false (呼び出し側で404)。
+// パストラバーサル・シンボリックリンク経由の web/ 外参照は 403。
+function serveStatic(req, res, pathname, webRoot) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    throw new HttpError(400, 'invalid_path', 'パスを解釈できません');
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) {
+    throw new HttpError(403, 'forbidden', 'そのパスは配信できません');
+  }
+  const root = path.resolve(webRoot);
+  let filePath = path.resolve(root, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
+  if (filePath !== root && !filePath.startsWith(root + path.sep)) {
+    throw new HttpError(403, 'forbidden', 'そのパスは配信できません');
+  }
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  if (stat.isDirectory()) {
+    filePath = path.join(filePath, 'index.html');
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      return false;
+    }
+  }
+  if (!stat.isFile()) return false;
+  // シンボリックリンクで web/ の外を指していないか実パスでも確認する
+  let realRoot;
+  let realFile;
+  try {
+    realRoot = fs.realpathSync(root);
+    realFile = fs.realpathSync(filePath);
+  } catch {
+    return false;
+  }
+  if (realFile !== realRoot && !realFile.startsWith(realRoot + path.sep)) {
+    throw new HttpError(403, 'forbidden', 'そのパスは配信できません');
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  // HTMLは常に最新を取りに行かせ、それ以外は短めにキャッシュさせる
+  const cacheControl = ext === '.html'
+    ? 'no-cache'
+    : 'public, max-age=300';
+  const headers = {
+    'content-type': STATIC_MIME[ext] || 'application/octet-stream',
+    'cache-control': cacheControl,
+    etag,
+    'last-modified': stat.mtime.toUTCString(),
+    'x-content-type-options': 'nosniff',
+  };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  headers['content-length'] = stat.size;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    fs.createReadStream(filePath).pipe(res);
+  }
+  return true;
+}
+
 // ---------- サーバー本体 ----------
 
 export function createServer(options = {}) {
   const opts = { ...defaultOptions(), ...options };
+  const webRoot = resolveWebDir(opts.webDir);
   const store = new Store(opts.dataDir);
   const db = store.db;
   db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
@@ -421,6 +536,14 @@ export function createServer(options = {}) {
     // --- ヘルスチェック ---
     if (method === 'GET' && pathname === '/healthz') {
       return sendJson(res, 200, { ok: true, service: 'kinomi-server', time: new Date().toISOString() });
+    }
+
+    // --- 静的Web配信 (紹介ページ / チャットページ) ---
+    // /api/ と /healthz は従来どおりAPI側が優先。SERVE_WEB=false で無効化。
+    if (opts.serveWeb && (method === 'GET' || method === 'HEAD')
+      && pathname !== '/healthz' && !pathname.startsWith('/api/')) {
+      if (serveStatic(req, res, pathname, webRoot)) return;
+      throw new HttpError(404, 'not_found', `ページがありません: ${pathname}`);
     }
 
     // --- 認証 ---
@@ -913,7 +1036,7 @@ export function startServer(options = {}) {
   const opts = { ...defaultOptions(), ...options };
   const server = createServer(opts);
   server.listen(opts.port, () => {
-    console.log(`[kinomi-server] listening on :${opts.port} dataDir=${opts.dataDir} signup=${opts.allowSignup ? 'on' : 'off'}`);
+    console.log(`[kinomi-server] listening on :${opts.port} dataDir=${opts.dataDir} signup=${opts.allowSignup ? 'on' : 'off'} web=${opts.serveWeb ? resolveWebDir(opts.webDir) : 'off'}`);
   });
   return server;
 }

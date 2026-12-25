@@ -4,6 +4,11 @@
 ハーネス本体（調査→計画→実装→検証）やLLM推論はここでは動かさない。
 Windowsが実行ノード、Android/ブラウザは操作クライアント、という構成の中継点。
 
+あわせて `web/`（検索向け紹介ページ `/` とチャット/操作ページ `/app.html`）を
+静的配信する。公開URLは https://kinomi.enoki.xyz で、このサーバーを
+Cloudflare Tunnel 等のリバースプロキシ経由で出す前提（下記「公開」参照）。
+静的配信だけ止めたい場合は `SERVE_WEB=false`。
+
 - 依存なし（Node標準 `node:http` のみ）。データは `DATA_DIR/db.json` に保存
 - パスワードは scrypt ハッシュ、セッション/デバイストークンは SHA-256 ハッシュで保存
   （平文はDBに残らない。デバイストークンは登録応答でのみ返る）
@@ -16,9 +21,14 @@ Windowsが実行ノード、Android/ブラウザは操作クライアント、�
 cd server
 docker compose up -d --build
 curl http://127.0.0.1:8787/healthz
+curl http://127.0.0.1:8787/          # 紹介ページ (web/index.html)
+curl http://127.0.0.1:8787/app.html  # チャット/操作ページ
 ```
 
-Dockerなしで直接動かす場合:
+Dockerイメージには `server.js` と `web/` の両方が入るため、ビルドコンテキストは
+リポジトリルート（`docker-compose.yml` の `build.context: ..`）。
+
+Dockerなしで直接動かす場合（`web/` はリポジトリ内の `../web` を自動で探す）:
 
 ```sh
 PORT=8787 DATA_DIR=./data node server.js
@@ -36,13 +46,15 @@ PORT=8787 DATA_DIR=./data node server.js
 | `ALLOW_SIGNUP` | `true` | 新規登録の可否 |
 | `MAX_BODY_BYTES` | `262144` | JSONボディ上限 |
 | `RELAY_RETENTION_DAYS` | `7` | 中継メッセージの保持日数 |
-| `RELAY_MAX_PAYLOAD_BYTES` | `65536` | 中継ペイロード上限 |
+| `RELAY_MAX_PAYLOAD_BYTES` | `10485760` | 中継ペイロード上限（スクショ・画像添付を通すため10MB） |
 | `RELAY_MAX_PER_ACCOUNT` | `1000` | 中継メッセージ件数上限（古い順に破棄） |
 | `KNOWHOW_MAX_ITEM_BYTES` | `32768` | ノウハウ1件の上限 |
 | `KNOWHOW_MAX_TOTAL_BYTES` | `10485760` | ノウハウ合計上限 |
 | `SESSION_TTL_DAYS` | `30` | ログインセッション期限 |
 | `ADMIN_USERNAME` | （なし） | このユーザー名の登録/既存ユーザーをadminにする |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | （なし） | Google連携用。admin設定画面からも登録可（そちらが優先） |
+| `SERVE_WEB` | `true` | `web/` の静的配信（紹介ページ・チャットページ）。`false` でAPIのみ |
+| `WEB_DIR` | （自動検出） | 静的配信するディレクトリ。Dockerでは `/app/web`、リポジトリ内では `../web` |
 
 ## API
 
@@ -53,6 +65,8 @@ PORT=8787 DATA_DIR=./data node server.js
 | メソッド | パス | 内容 |
 |---|---|---|
 | GET | `/healthz` | ヘルスチェック（認証不要） |
+| GET | `/` | 紹介ページ（`web/index.html`、認証不要。`SERVE_WEB=false` で無効） |
+| GET | `/app.html` ほか `web/` 配下 | チャット/操作ページと静的アセット（HTMLは `no-cache`、他は短めキャッシュ） |
 | POST | `/api/signup` | `{username, password}` → `{user, token}` |
 | POST | `/api/login` | `{username, password}` → `{user, token}` |
 | GET | `/api/me` | 自分のアカウント情報 |
@@ -100,6 +114,45 @@ normalは自分のものだけ、adminは全ユーザーのものを閲覧・削
 中継 `type` の想定: `task`（指示）、`approval.request` / `approval.answer`
 （承認）、`notification`、`macro` など。ペイロードの中身はクライアント側の約束事で、
 サーバーは中身を解釈しない。
+
+## 公開（https://kinomi.enoki.xyz）
+
+ポートは直接インターネットへ出さず、**Cloudflare Tunnel（またはHTTPSリバースプロキシ）
+経由でのみ**公開する。compose は `127.0.0.1:8787` にだけ bind しているので、
+Tunnel の ingress でホスト名をそこへ向ける。
+
+既存サービスと入れ替える場合の手順例（Cloudflare Tunnel）:
+
+1. 既存の ingress 設定（`~/.cloudflared/config.yml` 等）をバックアップする。
+   `kinomi.enoki.xyz` が今どのサービスを向いているかを確認してから切り替える。
+2. このサーバーを起動し、ローカルで確認する。
+
+   ```sh
+   cd server && docker compose up -d --build
+   curl http://127.0.0.1:8787/healthz
+   curl -I http://127.0.0.1:8787/   # 紹介ページが返ること
+   ```
+
+3. Tunnel の ingress に `kinomi.enoki.xyz` → `http://127.0.0.1:8787` を設定する
+   （既存の割り当てがあれば置き換える）。
+
+   ```yaml
+   ingress:
+     - hostname: kinomi.enoki.xyz
+       service: http://127.0.0.1:8787
+     - service: http_status:404
+   ```
+
+   DNS側は `cloudflared tunnel route dns <トンネル名> kinomi.enoki.xyz` で
+   割り当てる（既存レコードがある場合は向き先が変わることに注意）。
+4. cloudflared を再起動し、https://kinomi.enoki.xyz/ （紹介ページ）と
+   https://kinomi.enoki.xyz/app.html （チャット）が開くことを確認する。
+5. **公開直後に自分が最初のアカウントを登録する**（最初の登録ユーザーがadminになる）。
+   登録したら `ALLOW_SIGNUP=false` にするか、admin設定画面で新規登録を止める。
+
+紹介ページの canonical / OGP / サイトマップは https://kinomi.enoki.xyz の
+絶対URLで書かれている。ドメインを変える場合は `web/index.html`・
+`web/sitemap.xml`・`web/robots.txt` のURLも合わせて直すこと。
 
 ## セキュリティ注意
 

@@ -1,7 +1,5 @@
 # Kinomi robots.txt
-# 公開ドメインが決まったら、Sitemap 行の相対パスを絶対URL
-# （例: https://公開ドメイン/sitemap.xml）に置き換えてください。
 User-agent: *
 Allow: /
 
-Sitemap: ./sitemap.xml
+Sitemap: https://kinomi.enoki.xyz/sitemap.xml

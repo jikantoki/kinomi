@@ -1,6 +1,9 @@
 services:
   kinomi-server:
-    build: .
+    # web/ もイメージに含めるため、ビルドコンテキストはリポジトリルート
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     image: kinomi-server
     container_name: kinomi-server
     restart: unless-stopped
@@ -9,11 +12,15 @@ services:
       DATA_DIR: /data
       # 最初のアカウントを作ったら false にして再起動すること
       ALLOW_SIGNUP: "true"
+      # 紹介ページ・チャットページ (web/) の静的配信。APIだけにしたい場合は "false"
+      SERVE_WEB: "true"
       RELAY_RETENTION_DAYS: "7"
       KNOWHOW_MAX_ITEM_BYTES: "32768"
       KNOWHOW_MAX_TOTAL_BYTES: "10485760"
     ports:
       # 直接インターネットへ公開しない。リバースプロキシ / Cloudflare Tunnel 経由で出す。
+      # 公開URL https://kinomi.enoki.xyz は Tunnel の ingress で
+      # http://127.0.0.1:8787 へ向ける (手順は server/README.md)。
       - "127.0.0.1:8787:8787"
     volumes:
       - kinomi-data:/data
