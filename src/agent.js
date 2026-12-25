@@ -19,6 +19,10 @@ import {
   normalizeJapaneseTone, japaneseToneName, japaneseToneInstruction,
 } from './language.js';
 import { currentPlatform, formatPlatform, platformInstruction } from './platform.js';
+import {
+  primaryRoleForPhase, toolsForPhase, rolePromptForPhase,
+  wrapSearchResult, SEARCH_RESULT_TOOLS, assessUnit, parsePlanUnit, normalizeUnitLimits,
+} from './roles.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
 
@@ -149,6 +153,16 @@ function recordTokenUsage(ctx, message) {
   state.tokenUsage.totalTokens += usage.totalTokens || 0;
   state.tokenUsage.calls += 1;
   if (usage.estimated) state.tokenUsage.estimatedCalls += 1;
+  // 役別トークン使用量（どの役が枠を食っているか見えるようにする）
+  const role = ctx.currentRole || 'dialogue';
+  if (!state.tokenUsageByRole) state.tokenUsageByRole = {};
+  const byRole = state.tokenUsageByRole[role]
+    || { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 };
+  byRole.promptTokens += usage.promptTokens || 0;
+  byRole.completionTokens += usage.completionTokens || 0;
+  byRole.totalTokens += usage.totalTokens || 0;
+  byRole.calls += 1;
+  state.tokenUsageByRole[role] = byRole;
 
   if (ctx.usageFile) {
     try {
@@ -206,6 +220,8 @@ export function createTaskState(instruction) {
     failures: [],
     phaseSummaries: {},
     tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 },
+    tokenUsageByRole: {},
+    role: 'design',
     result: null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -286,6 +302,8 @@ async function maybeAutoCompact({ state, messages, llm, fetchImpl, contextSettin
 // アラーム・Webhookは鳴らさない（作業完了ではないため）。
 async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', japaneseTone = 'keigo', tokenCtx = null, contextSettings = null, contextArchiveFile = null }) {
   state.kind = 'chat';
+  state.role = 'dialogue';
+  if (tokenCtx) tokenCtx.currentRole = 'dialogue';
   state.routeLabel = '雑談返答';
   state.phase = 'chat';
   const emit = (type, data) => {
@@ -355,6 +373,7 @@ export async function runTask({
   contextArchiveFile = null, // 圧縮前履歴のアーカイブ先。未指定は config 隣
   now = null, // テスト用の現在時刻注入（Date か () => Date）
   platformInfo = currentPlatform(), // 作業環境のOS/シェル判定（起動時に取得）
+  unitLimits = null, // 1実装単位の上限 {maxFiles, maxChangedLines, maxContextTokens}
 }) {
   const tone = normalizeJapaneseTone(japaneseTone);
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
@@ -372,6 +391,8 @@ export async function runTask({
     state.tokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 };
   }
   if (!Array.isArray(state.commandHistory)) state.commandHistory = [];
+  if (!state.tokenUsageByRole) state.tokenUsageByRole = {};
+  state.unitLimits = normalizeUnitLimits(unitLimits);
   const limit = normalizeWeeklyTokenLimit(weeklyTokenLimit);
   const nowFn = typeof now === 'function' ? now : () => (now instanceof Date ? now : new Date());
   // 上限も報告先も無い場合は集計ファイルへ書かない（無限運用で副作用を増やさない）。
@@ -446,7 +467,11 @@ export async function runTask({
 
   while (state.steps < maxSteps) {
     state.steps++;
+    state.role = primaryRoleForPhase(state.phase);
+    tokenCtx.currentRole = state.role;
+    const roleTools = toolsForPhase(state.phase);
     const allowed = PHASE_TOOLS[state.phase]
+      .filter((name) => roleTools.includes(name))
       .filter((name) => platformInfo.capabilities.gui || !name.startsWith('gui_'));
     let message;
     try {
@@ -454,9 +479,12 @@ export async function runTask({
         state, messages, llm, fetchImpl,
         contextSettings, archiveFile: contextArchiveFile, emit,
       });
+      const outgoing = messages.map((m, i) => (i === 0 && m.role === 'system'
+        ? { ...m, content: `${m.content}\n\n${rolePromptForPhase(state.phase)}` }
+        : m));
       message = await chatCompletion({
         ...llm,
-        messages,
+        messages: outgoing,
         tools: allowed.map((name) => TOOL_DEFS[name]),
         fetchImpl,
       });
@@ -510,9 +538,45 @@ export async function runTask({
         reply(`エラー: ${state.phase} から ${next} へは進めません。次のフェーズは ${PHASE_ORDER[curIdx + 1] || 'なし'} です`);
         continue;
       }
+      // 分割ゲート: 計画が1実装単位の上限を超えたら実装へ進めず分割を要求する
+      if (next === 'implement' && !backToImplement) {
+        const unit = (call.args.unit && typeof call.args.unit === 'object')
+          ? call.args.unit
+          : parsePlanUnit(call.args.summary || '', instruction);
+        const gate = assessUnit(unit, state.unitLimits);
+        state.lastUnitAssessment = gate;
+        if (!gate.ok) {
+          if (!Array.isArray(state.splitGateRejections)) state.splitGateRejections = [];
+          state.splitGateRejections.push({ at: new Date().toISOString(), ...gate });
+          reply(`エラー: 計画が1実装単位の上限を超えているため実装へ進めません。分割役として、検証可能な小さい単位へ割ってから進んでください。\n- ${gate.violations.join('\n- ')}\n上限: ファイル${gate.limits.maxFiles}件 / 変更${gate.limits.maxChangedLines}行 / 推定${gate.limits.maxContextTokens}トークン。set_phase の unit に今回の1単位（files/estimatedLines/contextTokens）を入れてください`);
+          emit('split-gate', { violations: gate.violations });
+          continue;
+        }
+      }
       if (backToImplement) state.retries++;
       state.phaseSummaries[state.phase] = call.args.summary || '';
       state.phase = next;
+      state.role = primaryRoleForPhase(next);
+      // 監査役へは実装役の会話履歴を渡さず、構造化された引き継ぎだけを渡す
+      if (next === 'verify' || next === 'report') {
+        messages = [
+          messages[0],
+          {
+            role: 'user',
+            content: [
+              '【監査役への引き継ぎ】実装役の会話履歴は渡しません。以下だけを根拠に監査してください。',
+              `タスク: ${instruction}`,
+              `ワークスペース: ${workspace}`,
+              `計画要約: ${state.phaseSummaries.plan || '(なし)'}`,
+              `実装要約: ${call.args.summary || '(なし)'}`,
+              `変更ファイル: ${state.changedFiles.join(', ') || 'なし'}`,
+              `検証証拠: ${state.evidence.map((e) => `${e.command} (exit ${e.exitCode}, ${e.ok ? 'OK' : 'NG'})`).join(' / ') || 'なし'}`,
+              `失敗記録: ${state.failures.map((f) => f.command).join(' / ') || 'なし'}`,
+              'diffはgit_status / review_diff で確認し、未確認事項はfinishのunverifiedに正直に書いてください。',
+            ].join('\n'),
+          },
+        ];
+      }
       reply(`フェーズを ${next} に進めました。使えるツール: ${PHASE_TOOLS[next].filter((n) => platformInfo.capabilities.gui || !n.startsWith('gui_')).join(', ')}`);
       emit('phase', { phase: next, summary: call.args.summary });
       continue;
@@ -596,6 +660,21 @@ export async function runTask({
     if (result.changedFile && !state.changedFiles.includes(result.changedFile)) {
       state.changedFiles.push(result.changedFile);
     }
+    if (call.name === 'apply_patch' || call.name === 'create_file') {
+      const lines = String(call.args.newText || call.args.content || '').split('\n').length;
+      state.unitChangedLines = (state.unitChangedLines || 0) + lines;
+      const over = assessUnit(
+        { files: state.changedFiles, estimatedLines: state.unitChangedLines },
+        state.unitLimits,
+      );
+      if (!over.ok) {
+        messages.push({
+          role: 'user',
+          content: `1実装単位の上限を超えています（${over.violations.join(' / ')}）。ここで区切って検証し、残りは新しい単位として分割し直してください。`,
+        });
+        emit('split-gate', { violations: over.violations });
+      }
+    }
     if (call.name === 'run_command' && call.args.purpose === 'verify') {
       state.evidence.push({
         command: call.args.command,
@@ -608,7 +687,9 @@ export async function runTask({
         state.failures.push({ command: call.args.command, output: result.output.slice(0, 1000) });
       }
     }
-    reply(result.output);
+    reply(SEARCH_RESULT_TOOLS.includes(call.name)
+      ? wrapSearchResult(result.output, call.args.url || '')
+      : result.output);
     emit('tool', {
       name: call.name, ok: result.ok, output: result.output.slice(0, 500),
       ...(call.name === 'run_command' ? { description: historyEntry.description } : {}),

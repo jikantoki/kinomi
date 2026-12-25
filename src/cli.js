@@ -404,6 +404,7 @@ if (subcommand === 'queue-run') {
     alarm: config.alarm,
         route: 'workflow',
         contextSettings: config.context,
+        unitLimits: config.unitLimits,
         language: config.language,
         platformInfo,
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
@@ -443,6 +444,7 @@ try {
   chatPassthrough: opts.noChat ? { enabled: false } : config.chatPassthrough,
   route: opts.route || null,
   contextSettings: config.context,
+  unitLimits: config.unitLimits,
   language: config.language,
   platformInfo,
   onEvent: (e) => {

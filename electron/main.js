@@ -751,6 +751,7 @@ async function startTask(payload) {
     hasAttachments: attachments.length > 0,
     history: Array.isArray(request.history) ? request.history : [],
     contextSettings: config.context,
+    unitLimits: config.unitLimits,
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
     requestApproval: ({ command, purpose, description, reasons, cwd }) => new Promise((resolve) => {

@@ -353,6 +353,15 @@ export const TOOL_DEFS = {
         properties: {
           phase: { type: 'string', enum: ['plan', 'implement', 'verify', 'report'] },
           summary: { type: 'string', description: 'このフェーズで分かったこと・計画の要約' },
+          unit: {
+            type: 'object',
+            description: 'implementへ進むとき必須に近い: 今回の1実装単位の見積もり。上限（既定 ファイル5件/変更300行/推定8000トークン）超えは分割ゲートで差し戻される',
+            properties: {
+              files: { type: 'array', items: { type: 'string' } },
+              estimatedLines: { type: 'number' },
+              contextTokens: { type: 'number' },
+            },
+          },
         },
         required: ['phase', 'summary'],
       },

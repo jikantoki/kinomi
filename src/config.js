@@ -5,6 +5,7 @@ import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
 import { normalizeLanguage, normalizeJapaneseTone } from './language.js';
 import { DEFAULT_CONTEXT_SETTINGS, normalizeContextSettings } from './context.js';
 import { normalizeServerRegistry } from './servers.js';
+import { DEFAULT_UNIT_LIMITS, normalizeUnitLimits } from './roles.js';
 
 export const DEFAULT_CONFIG = {
   llm: {
@@ -34,6 +35,8 @@ export const DEFAULT_CONFIG = {
   google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true },
   // 雑談・その場の返答をワークフローに入れずLLM素通しで返す。OFFなら全てワークフロー。
   chatPassthrough: { enabled: true },
+  // 1実装単位の上限（分割の機械的強制）。超えた計画は実装へ進めない。
+  unitLimits: { ...DEFAULT_UNIT_LIMITS },
   // コンテキスト圧縮。履歴の推定トークンが上限×しきい値%に達したら
   // 古い分を要約へ置き換える。enabled=false で自動圧縮を無効化できる。
   context: { ...DEFAULT_CONTEXT_SETTINGS },
@@ -85,6 +88,7 @@ export function loadConfig(file = configPath()) {
       keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(raw.keepAwake || {}) },
       google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true, ...(raw.google || {}) },
       chatPassthrough: { enabled: true, ...(raw.chatPassthrough || {}) },
+      unitLimits: normalizeUnitLimits(raw.unitLimits),
       context: normalizeContextSettings(raw.context),
       notify: { push: true, email: false, webhook: true, alarm: true, ...(raw.notify || {}) },
       mail: { ...DEFAULT_CONFIG.mail, ...(raw.mail || {}) },
