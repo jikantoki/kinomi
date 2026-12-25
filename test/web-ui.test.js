@@ -76,3 +76,95 @@ test('紹介ページ背景は無彩色グレー', () => {
   assert.match(index, /theme-color" media="\(prefers-color-scheme: light\)" content="#f7f7f8"/);
   assert.match(index, /theme-color" media="\(prefers-color-scheme: dark\)" content="#121214"/);
 });
+
+test('未ログイン時は使えない操作がグレーアウト対象として明示される', () => {
+  for (const id of ['modelSelect', 'newChatBtn', 'settingsOpenBtn', 'logoutBtn',
+    'pollBtn', 'instruction', 'attachBtn', 'targetDevice', 'compactContextBtn',
+    'sendTaskBtn', 'imageInput', 'imageDropzone', 'contextEnabled',
+    'contextLimit', 'contextThreshold']) {
+    assert.match(html, new RegExp(`id="${id}"[^>]*data-auth-required`), `#${id} はログイン必須`);
+  }
+  const navButtons = [...html.matchAll(/<button type="button" data-nav="[^"]+"[^>]*>/g)];
+  assert.equal(navButtons.length, 11);
+  for (const [tag] of navButtons) assert.match(tag, /data-auth-required/, tag);
+  // グレーアウトが見て分かる表示
+  assert.match(html, /button:disabled[^{]*\{[^}]*grayscale/);
+  assert.match(html, /cursor:not-allowed/);
+  assert.match(html, /\[aria-disabled="true"\]/);
+});
+
+test('未ログインでも使える入口は無効化対象に含まれない', () => {
+  for (const id of ['showLoginBtn', 'showSignupBtn', 'sideLoginBtn',
+    'sideSignupBtn', 'serverOpenBtn', 'sidebarToggle', 'loginBtn', 'signupBtn',
+    'serverSelect', 'serverAddBtn', 'serverTestBtn']) {
+    const tag = html.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(tag, `#${id} がある`);
+    assert.doesNotMatch(tag, /data-auth-required/, `#${id} は未ログインでも使える`);
+  }
+  assert.doesNotMatch(html, /class="theme-toggle"[^>]*data-auth-required/);
+  // 反応する配線がある
+  assert.match(js, /\$\('sideLoginBtn'\)\.onclick/);
+  assert.match(js, /\$\('serverOpenBtn'\)\.onclick/);
+  assert.match(js, /\$\('sidebarToggle'\)\.onclick/);
+});
+
+test('renderAuthControls: 未ログインで無効化し理由表示、ログインで戻す', () => {
+  const start = js.indexOf('const AUTH_REQUIRED_REASON');
+  const end = js.indexOf('function renderAuthView()');
+  assert.ok(start >= 0 && end > start);
+  const code = js.slice(start, end);
+  assert.match(code, /ログインすると使えます/);
+  assert.match(code, /aria-disabled/);
+  assert.match(js, /function renderAuthView\(\) \{\n  const loggedIn = Boolean\(store\.token\);\n  renderAuthControls\(\);/);
+
+  const makeEl = (props = {}) => ({
+    id: '', title: '', disabled: false, textContent: '', placeholder: '',
+    dataset: {}, attrs: {}, tabIndex: 0, ...props,
+    getAttribute(name) { return this.attrs[name] ?? null; },
+    setAttribute(name, value) { this.attrs[name] = value; },
+    removeAttribute(name) { delete this.attrs[name]; if (name === 'title') this.title = ''; },
+  });
+  const send = makeEl({ id: 'sendTaskBtn', title: '送信', attrs: { 'aria-label': '送信' } });
+  const preDisabled = makeEl({ id: 'modelSelect', disabled: true, textContent: 'モデル' });
+  const tone = makeEl({ id: 'japaneseTone', textContent: '口調' });
+  const dropzone = makeEl({ id: 'imageDropzone', textContent: '画像をドロップ' });
+  const els = [send, preDisabled, tone, dropzone];
+  const classes = new Set();
+  const fakeDocument = {
+    body: { classList: { toggle: (cls, on) => (on ? classes.add(cls) : classes.delete(cls)) } },
+    querySelectorAll: () => els,
+  };
+  const store = { token: '' };
+  const render = new Function('document', 'store', 'forcedLlmLocked', 'contextCompacting', '$',
+    `${code}; return renderAuthControls;`)(
+    fakeDocument, store, false, false, () => ({ value: 'en' }));
+
+  render(); // 未ログイン
+  assert.equal(send.disabled, true);
+  assert.equal(send.title, 'ログインすると使えます');
+  assert.match(send.attrs['aria-label'], /ログインすると使えます/);
+  assert.equal(send.attrs['aria-disabled'], 'true');
+  assert.equal(dropzone.tabIndex, -1);
+  assert.ok(classes.has('logged-out'));
+
+  store.token = 'token';
+  render(); // ログイン後: ここで無効化した分だけ戻る
+  assert.equal(send.disabled, false);
+  assert.equal(send.title, '送信');
+  assert.equal(send.attrs['aria-label'], '送信');
+  assert.equal(dropzone.disabled, false);
+  assert.equal(dropzone.tabIndex, 0);
+  assert.equal(preDisabled.disabled, true, '他の理由で無効だったものは有効化しない');
+  assert.equal(tone.disabled, true, '回答言語が日本語以外なら口調は無効のまま');
+  assert.ok(!classes.has('logged-out'));
+
+  store.token = '';
+  render(); // ログアウトで再び無効化
+  assert.equal(send.disabled, true);
+  assert.equal(send.title, 'ログインすると使えます');
+});
+
+test('履歴ボタンはログイン後に反応する配線がある', () => {
+  assert.match(js, /\$\('historyList'\)\.addEventListener\('click'/);
+  assert.match(js, /item\.disabled \|\| !store\.token/);
+});

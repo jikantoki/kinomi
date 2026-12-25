@@ -157,6 +157,7 @@ async function compactContext() {
   } finally {
     contextCompacting = false;
     $('compactContextBtn').disabled = false;
+    if (typeof renderAuthControls === 'function') renderAuthControls();
   }
 }
 
@@ -238,6 +239,7 @@ function refreshConnStatus() {
 
 let serverStateSeq = 0; // 切替前の取得結果を後から表示しないための世代番号
 let lastPublicSettings = null; // 選択中サーバーの { allowSignup, allowGuestUse }
+let forcedLlmLocked = false; // admin強制LLMでモデル選択が固定されているか
 
 function renderServerControls() {
   const server = currentServer();
@@ -364,6 +366,7 @@ async function refreshForcedLlmStatus(server, seq) {
         opt.value = data.model || '';
         opt.textContent = `モデル: ${data.model || '(未指定)'}（admin固定）`;
         sel.appendChild(opt);
+        forcedLlmLocked = true;
         sel.disabled = true;
       }
       setStatus('forcedLlmStatus',
@@ -373,6 +376,7 @@ async function refreshForcedLlmStatus(server, seq) {
       const sel = $('modelSelect');
       if (sel) {
         sel.innerHTML = '<option value="">モデル: 実行デバイスのローカル設定</option>';
+        forcedLlmLocked = false;
         sel.disabled = false;
       }
       setStatus('forcedLlmStatus', 'LLM強制適用: なし（各端末のローカル設定を使用します）。');
@@ -381,6 +385,8 @@ async function refreshForcedLlmStatus(server, seq) {
     if (seq !== serverStateSeq) return;
     setStatus('forcedLlmStatus',
       `LLM強制設定を取得できませんでした（${err.name === 'AbortError' ? 'タイムアウト' : err.message}）。`, 'err');
+  } finally {
+    if (typeof renderAuthControls === 'function') renderAuthControls();
   }
 }
 
@@ -522,8 +528,63 @@ function showAuthForm(mode) {
   if (focusId) $(focusId).focus();
 }
 
+// 未ログイン時に使えない操作は、無反応にせず disabled＋グレーアウト＋理由表示にする。
+// ログイン/アカウント作成/接続先変更/テーマ切替/サイドバー開閉は対象外で常に反応する。
+// 他の理由（モデル固定・圧縮中・口調の言語条件等）で無効化されていたものは、
+// ログインしても勝手に有効化しないよう、ここで無効化した分だけを戻す。
+const AUTH_REQUIRED_REASON = 'ログインすると使えます';
+function renderAuthControls() {
+  const loggedIn = Boolean(store.token);
+  document.body.classList.toggle('logged-out', !loggedIn);
+  const selector = '[data-auth-required], .history-item, [data-approve], [data-deny], [data-image-remove], '
+    + 'dialog.app-dialog button:not([data-dialog-close]), '
+    + 'dialog.app-dialog input, dialog.app-dialog select, dialog.app-dialog textarea';
+  document.querySelectorAll(selector).forEach((el) => {
+    if (!loggedIn) {
+      if (!('authOriginalTitle' in el.dataset)) el.dataset.authOriginalTitle = el.title || '';
+      if (!('authOriginalAriaLabel' in el.dataset)) {
+        el.dataset.authOriginalAriaLabel = el.getAttribute('aria-label') || '';
+      }
+      if (!el.disabled) el.dataset.authDisabled = '1';
+      el.disabled = true;
+      el.title = AUTH_REQUIRED_REASON;
+      const baseLabel = el.dataset.authOriginalAriaLabel
+        || (el.textContent || '').trim() || el.placeholder || '';
+      el.setAttribute('aria-label',
+        baseLabel ? `${baseLabel}（${AUTH_REQUIRED_REASON}）` : AUTH_REQUIRED_REASON);
+      el.setAttribute('aria-disabled', 'true');
+      if (el.id === 'imageDropzone') el.tabIndex = -1;
+    } else {
+      if ('authOriginalTitle' in el.dataset) {
+        if (el.dataset.authOriginalTitle) el.title = el.dataset.authOriginalTitle;
+        else el.removeAttribute('title');
+        delete el.dataset.authOriginalTitle;
+      }
+      if ('authOriginalAriaLabel' in el.dataset) {
+        if (el.dataset.authOriginalAriaLabel) {
+          el.setAttribute('aria-label', el.dataset.authOriginalAriaLabel);
+        } else el.removeAttribute('aria-label');
+        delete el.dataset.authOriginalAriaLabel;
+      }
+      el.removeAttribute('aria-disabled');
+      if (el.id === 'imageDropzone') el.tabIndex = 0;
+      if (el.dataset.authDisabled === '1') {
+        el.disabled = false;
+        delete el.dataset.authDisabled;
+      }
+      // 他の理由による無効化は維持する
+      if (el.id === 'modelSelect' && forcedLlmLocked) el.disabled = true;
+      if (el.id === 'compactContextBtn' && contextCompacting) el.disabled = true;
+      if (el.id === 'japaneseTone') {
+        el.disabled = $('answerLanguage')?.value !== 'ja';
+      }
+    }
+  });
+}
+
 function renderAuthView() {
   const loggedIn = Boolean(store.token);
+  renderAuthControls();
   const guest = $('sideGuest');
   const accountBox = $('sideAccount');
   if (guest) guest.hidden = loggedIn;
@@ -545,6 +606,7 @@ function renderSignupAvailability(settings) {
 }
 
 function openDialog(name) {
+  if (!store.token) return; // 未ログインでは設定系ダイアログを開かない
   const dlg = document.querySelector(`dialog[data-dialog="${name}"]`);
   if (!dlg) return;
   if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
@@ -575,9 +637,11 @@ function renderChat() {
     : '<div class="empty" style="padding:4px 10px">まだ履歴がありません</div>';
   const scroll = $('chatScroll');
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  if (typeof renderAuthControls === 'function') renderAuthControls();
 }
 
 function newChat() {
+  if (!store.token) return;
   saveChatHistory([]);
   $('instruction').value = '';
   setStatus('taskStatus', '');
@@ -1510,6 +1574,7 @@ async function requestScreenshot() {
   } catch (err) {
     screenshotTracker.cancel(requestId);
     $('screenshotBtn').disabled = false;
+    if (typeof renderAuthControls === 'function') renderAuthControls();
     throw err;
   }
   log(`スクリーンショット要求: ${targetDeviceId} (${requestId})`);
@@ -1519,6 +1584,7 @@ async function requestScreenshot() {
     const expired = screenshotTracker.expire();
     if (expired.length) {
       $('screenshotBtn').disabled = false;
+    if (typeof renderAuthControls === 'function') renderAuthControls();
       setStatus('screenshotStatus',
         'タイムアウト: 30秒以内に応答がありませんでした。実行デバイスが起動しているか、' +
         'スクリーンショットPNGが中継ペイロード上限（既定64KB）に当たっていないか確認してください',
@@ -1537,6 +1603,7 @@ function handleScreenshotResponse(message) {
   }
   clearTimeout(screenshotTimeoutTimer);
   $('screenshotBtn').disabled = false;
+    if (typeof renderAuthControls === 'function') renderAuthControls();
   if (hit.error) {
     setStatus('screenshotStatus', `取得失敗: ${hit.error}`, 'err');
     log(`スクリーンショット取得失敗: ${hit.error}`);
@@ -1635,6 +1702,7 @@ function syncJapaneseToneEnabled() {
   // 口調は回答言語が日本語のときだけ有効。それ以外は選べない表示にする。
   const enabled = $('answerLanguage').value === 'ja';
   $('japaneseTone').disabled = !enabled;
+  if (typeof renderAuthControls === 'function') renderAuthControls();
   return enabled;
 }
 
@@ -2057,8 +2125,9 @@ $('sendTaskBtn').onclick = guard('taskStatus', sendTask);
   renderContextUsage();
 }
 $('compactContextBtn').onclick = guard('taskStatus', compactContext);
-$('imageDropzone').onclick = () => $('imageInput').click();
+$('imageDropzone').onclick = () => { if (store.token) $('imageInput').click(); };
 $('imageDropzone').addEventListener('keydown', (e) => {
+  if (!store.token) return;
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('imageInput').click(); }
 });
 $('imageInput').addEventListener('change', guard('taskStatus', async () => {
@@ -2078,6 +2147,7 @@ for (const eventName of ['dragleave', 'drop']) {
   });
 }
 $('imageDropzone').addEventListener('drop', guard('taskStatus', async (e) => {
+  if (!store.token) return;
   await addImageFiles(e.dataTransfer?.files);
 }));
 $('screenshotBtn').onclick = guard('screenshotStatus', requestScreenshot);
@@ -2164,6 +2234,14 @@ $('serverOpenBtn').onclick = () => {
 };
 $('sidebarToggle').onclick = () => document.body.classList.toggle('sidebar-open');
 $('newChatBtn').onclick = newChat;
+// 履歴クリックで、その指示を入力欄へ戻して編集・再送できるようにする
+$('historyList').addEventListener('click', (e) => {
+  const item = e.target.closest?.('.history-item');
+  if (!item || item.disabled || !store.token) return;
+  $('instruction').value = item.title || item.textContent || '';
+  showPanel('chat');
+  $('instruction').focus();
+});
 document.querySelectorAll('[data-nav]').forEach((btn) => {
   btn.onclick = () => showPanel(btn.dataset.nav);
 });
@@ -2172,7 +2250,7 @@ document.querySelectorAll('dialog.app-dialog').forEach((dlg) => {
   // 背景クリックで閉じる（Escは<dialog>標準）
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 });
-$('attachBtn').onclick = () => $('imageInput').click();
+$('attachBtn').onclick = () => { if (store.token) $('imageInput').click(); };
 $('instruction').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
@@ -2188,6 +2266,7 @@ const settingsTabNotes = {
   admin: 'サーバー設定・ユーザー管理（管理者のみ）を開きます。',
 };
 $('settingsOpenBtn').onclick = () => {
+  if (!store.token) return;
   const dlg = $('settingsDialog');
   if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
   else dlg.setAttribute('open', '');

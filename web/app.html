@@ -66,7 +66,11 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   button { padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:var(--surface-2); color:var(--text); font:inherit; cursor:pointer; }
   button.primary { background:var(--btn-gradient); border-color:transparent; color:#fff; font-weight:600; }
   button.danger { background:transparent; border-color:var(--danger); color:var(--danger); }
-  button:disabled { opacity:.45; cursor:default; }
+  button:disabled, input:disabled, select:disabled, textarea:disabled {
+    opacity:.45; filter:grayscale(.75); cursor:not-allowed; }
+  button:disabled:hover, .side-nav button:disabled:hover, .history-item:disabled:hover {
+    background:transparent; color:var(--muted); border-color:var(--line); }
+  [aria-disabled="true"] { opacity:.45; filter:grayscale(.75); cursor:not-allowed; }
   .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center; }
   .status { font-size:13px; color:var(--muted); }
   .status.ok { color:var(--accent); }
@@ -214,7 +218,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   <button id="sidebarToggle" class="icon-btn" type="button" aria-label="メニューを開閉">☰</button>
   <span class="brand"><img src="/icons/icon-192.png" alt="" width="28" height="28" style="border-radius:7px">Kinomi</span>
   <label class="model-picker" title="使用モデル（admin強制設定がある場合は固定）">
-    <select id="modelSelect" aria-label="モデル選択">
+    <select id="modelSelect" aria-label="モデル選択" data-auth-required>
       <option value="">モデル: 実行デバイスのローカル設定</option>
     </select>
   </label>
@@ -290,22 +294,22 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 <div class="layout">
 
 <aside class="sidebar" id="sidebar">
-  <button id="newChatBtn" class="primary new-chat" type="button">＋ 新規チャット</button>
+  <button id="newChatBtn" class="primary new-chat" type="button" data-auth-required>＋ 新規チャット</button>
   <div class="side-label">履歴</div>
   <div id="historyList" class="history-list"></div>
   <div class="side-label">メニュー</div>
   <nav class="side-nav" aria-label="メインメニュー">
-    <button type="button" data-nav="chat" class="active">チャット</button>
-    <button type="button" data-nav="devices">デバイス</button>
-    <button type="button" data-nav="screenshot">リモート画面</button>
-    <button type="button" data-nav="library">ライブラリ</button>
-    <button type="button" data-nav="knowhow">ノウハウ</button>
-    <button type="button" data-nav="schedule">スケジュール / リマインド</button>
-    <button type="button" data-nav="notify">通知・言語設定</button>
-    <button type="button" data-nav="token">トークン使用量</button>
-    <button type="button" data-nav="alarm">アラーム</button>
-    <button type="button" data-nav="admin">サーバー設定（管理者）</button>
-    <button type="button" data-nav="log">ログ</button>
+    <button type="button" data-nav="chat" class="active" data-auth-required>チャット</button>
+    <button type="button" data-nav="devices" data-auth-required>デバイス</button>
+    <button type="button" data-nav="screenshot" data-auth-required>リモート画面</button>
+    <button type="button" data-nav="library" data-auth-required>ライブラリ</button>
+    <button type="button" data-nav="knowhow" data-auth-required>ノウハウ</button>
+    <button type="button" data-nav="schedule" data-auth-required>スケジュール / リマインド</button>
+    <button type="button" data-nav="notify" data-auth-required>通知・言語設定</button>
+    <button type="button" data-nav="token" data-auth-required>トークン使用量</button>
+    <button type="button" data-nav="alarm" data-auth-required>アラーム</button>
+    <button type="button" data-nav="admin" data-auth-required>サーバー設定（管理者）</button>
+    <button type="button" data-nav="log" data-auth-required>ログ</button>
   </nav>
   <div class="side-bottom">
     <div id="sideGuest" class="side-guest">
@@ -315,11 +319,11 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <button id="serverOpenBtn" class="side-link" type="button">接続先サーバーを変更</button>
     </div>
     <div id="sideAccount" hidden>
-      <button id="settingsOpenBtn" type="button" style="width:100%">⚙ 設定</button>
+      <button id="settingsOpenBtn" type="button" style="width:100%" data-auth-required>⚙ 設定</button>
       <div class="account-line"><span class="avatar" aria-hidden="true"></span>
         <span id="accountName"></span></div>
       <span id="connStatus" class="status"></span>
-      <button id="logoutBtn" type="button" style="width:100%">ログアウト</button>
+      <button id="logoutBtn" type="button" style="width:100%" data-auth-required>ログアウト</button>
     </div>
   </div>
 </aside>
@@ -338,7 +342,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 <section data-panel="approvals" class="panel approval-panel">
     <h2>承認要求</h2>
     <div class="row" style="margin-top:0">
-      <button id="pollBtn">今すぐ確認</button>
+      <button id="pollBtn" data-auth-required>今すぐ確認</button>
       <span class="status">ログイン中は5秒ごとに自動確認。5分で自動拒否。</span>
     </div>
     <ul id="approvalList" class="plain" style="margin-top:12px"></ul>
@@ -347,27 +351,27 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   </div>
   <div class="composer-wrap">
     <div class="composer">
-      <textarea id="instruction" rows="2"
+      <textarea id="instruction" rows="2" data-auth-required
         placeholder="Kinomiに指示する（例: shutokoのビルドを通して、失敗したら原因を報告して）"></textarea>
       <div id="imageThumbs" class="thumbs"></div>
       <div class="composer-bar">
-        <button id="attachBtn" class="icon-btn" type="button" title="画像を添付" aria-label="画像を添付">＋</button>
-        <select id="targetDevice" title="実行デバイス" aria-label="実行デバイス"></select>
-        <button id="compactContextBtn" class="icon-btn" type="button" title="コンテキスト圧縮">圧縮</button>
+        <button id="attachBtn" class="icon-btn" type="button" title="画像を添付" aria-label="画像を添付" data-auth-required>＋</button>
+        <select id="targetDevice" title="実行デバイス" aria-label="実行デバイス" data-auth-required></select>
+        <button id="compactContextBtn" class="icon-btn" type="button" title="コンテキスト圧縮" data-auth-required>圧縮</button>
         <span id="contextUsage" class="status">コンテキスト使用量を確認中…</span>
-        <button id="sendTaskBtn" class="primary send-btn" type="button" title="送信" aria-label="送信">↑</button>
+        <button id="sendTaskBtn" class="primary send-btn" type="button" title="送信" aria-label="送信" data-auth-required>↑</button>
       </div>
-      <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-      <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
+      <input id="imageInput" type="file" data-auth-required accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <div id="imageDropzone" class="dropzone" role="button" tabindex="0" data-auth-required>
         ここに画像をドロップ、またはクリックして選択（1枚5MBまで、PNG / JPEG / GIF / WebP）
       </div>
       <details>
         <summary class="status" style="cursor:pointer">コンテキスト設定</summary>
-        <label class="check"><input type="checkbox" id="contextEnabled" checked>
+        <label class="check"><input type="checkbox" id="contextEnabled" checked data-auth-required>
           自動圧縮を有効にする</label>
         <div class="row">
-          <label>上限（推定トークン）<input id="contextLimit" type="number" min="1024" max="2000000" step="1024" value="32768" style="width:110px"></label>
-          <label>自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" min="10" max="100" value="75" style="width:70px"></label>
+          <label>上限（推定トークン）<input id="contextLimit" type="number" data-auth-required min="1024" max="2000000" step="1024" value="32768" style="width:110px"></label>
+          <label>自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" data-auth-required min="10" max="100" value="75" style="width:70px"></label>
         </div>
         <p class="status">履歴が上限に近づくと、実行デバイス側で古い分を要約へ置き換えます。直近の履歴は原文のまま保持し、元の履歴はアーカイブに残します。</p>
       </details>
