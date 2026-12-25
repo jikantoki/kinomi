@@ -4,7 +4,7 @@
 //   GET /api/me/sync/:kind -> { data, updatedAt, version }
 //   PUT /api/me/sync/:kind { data, version, updatedAt }
 //     -> { data, updatedAt, version } / 競合時 409 で現在値
-//   kind: reminders | schedules | memory | settings
+//   kind: reminders | schedules | memory | settings | chats
 //
 // ストア契約（stores[kind]）:
 //   read()  -> data 本体、または { data, updatedAt }（Promise可）
@@ -20,7 +20,7 @@
 //   （例外で呼び出し側を止めない）。
 // - settings は秘密キー（apiKey/token/password/secret系）を送信前に除去する。
 
-export const SYNC_KINDS = ['reminders', 'schedules', 'memory', 'settings'];
+export const SYNC_KINDS = ['reminders', 'schedules', 'memory', 'settings', 'chats'];
 
 const SECRET_KEY_RE = /(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|passwd|^pass$|^pwd$|secret|credential|private[_-]?key|client[_-]?secret)/i;
 

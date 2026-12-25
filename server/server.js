@@ -18,6 +18,7 @@ import { createStore, SYNC_KINDS, stripSecretKeys } from './db.js';
 const scrypt = promisify(crypto.scrypt);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const CHAT_HISTORY_MAX_ITEMS = 200; // chats同期で保持する最新件数（肥大防止）
 
 function envInt(name, fallback) {
   const v = Number.parseInt(process.env[name] ?? '', 10);
@@ -1502,6 +1503,30 @@ export function createServer(options = {}) {
           `${kind} の data は配列 (items) かJSONオブジェクトで指定してください`);
       }
 
+      // chats（チャット履歴）: 肥大防止のため最新200件だけ保持し、
+      // 1MB上限を超える分は古いものから間引く（新しい履歴を優先）。
+      let prunedChats = 0;
+      if (kind === 'chats') {
+        if (!Array.isArray(data)) {
+          throw new HttpError(400, 'invalid',
+            'chats の data は配列 (items) で指定してください');
+        }
+        data = data.filter((m) => m && typeof m === 'object'
+          && typeof m.content === 'string'
+          && (m.role === 'user' || m.role === 'assistant'))
+          .map((m) => ({ role: m.role, content: m.content }));
+        if (data.length > CHAT_HISTORY_MAX_ITEMS) {
+          prunedChats += data.length - CHAT_HISTORY_MAX_ITEMS;
+          data = data.slice(-CHAT_HISTORY_MAX_ITEMS);
+        }
+        while (data.length > 1
+          && Buffer.byteLength(JSON.stringify(data)) > opts.syncMaxBytes) {
+          const drop = Math.max(1, Math.floor(data.length / 4));
+          data = data.slice(drop);
+          prunedChats += drop;
+        }
+      }
+
       let strippedSecretKeys = [];
       if (kind === 'settings') {
         const stripped = stripSecretKeys(data);
@@ -1555,6 +1580,7 @@ export function createServer(options = {}) {
       return sendJson(res, stored ? 200 : 201, {
         ...publicSync(record),
         ...(strippedSecretKeys.length ? { strippedSecretKeys } : {}),
+        ...(prunedChats ? { pruned: prunedChats } : {}),
       });
     }
 

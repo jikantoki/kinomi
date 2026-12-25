@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-export const SYNC_KINDS = ['reminders', 'schedules', 'memory', 'settings'];
+export const SYNC_KINDS = ['reminders', 'schedules', 'memory', 'settings', 'chats'];
 
 export function emptyDb() {
   return {

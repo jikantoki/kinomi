@@ -169,5 +169,5 @@ test('remote: getSync/putSync が前提APIを叩き、同期レコードを剥�
   assert.deepEqual(seen[0].slice(0, 2), ['GET', 'https://kinomi.example/api/me/sync/reminders']);
   assert.deepEqual(seen[1], ['PUT', 'https://kinomi.example/api/me/sync/reminders',
     { data: [{ id: '1' }], version: 2, updatedAt: '2026-12-25T11:00:00Z' }]);
-  assert.deepEqual(SYNC_KINDS, ['reminders', 'schedules', 'memory', 'settings']);
+  assert.deepEqual(SYNC_KINDS, ['reminders', 'schedules', 'memory', 'settings', 'chats']);
 });

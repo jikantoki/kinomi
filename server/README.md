@@ -92,8 +92,8 @@ PORT=28787 DATA_DIR=./data node server.js
 | DELETE | `/api/library/:id` | ライブラリ削除（他人のものは404） |
 | GET | `/api/admin/library?type=&userId=` | 全ユーザーのライブラリ閲覧（admin専用、`ownerUsername` 付き） |
 | DELETE | `/api/admin/library/:id` | 他ユーザーのライブラリ削除（admin専用） |
-| GET | `/api/me/sync/:kind` | ユーザー毎同期データ取得（kind: `reminders`/`schedules`/`memory`/`settings`）→ `{data, items?, updatedAt, version}` |
-| PUT | `/api/me/sync/:kind` | 同期データ保存 `{data または items, version?, updatedAt?}`。古い版は409で現在値を返す。settingsの秘密キーは除去 |
+| GET | `/api/me/sync/:kind` | ユーザー毎同期データ取得（kind: `reminders`/`schedules`/`memory`/`settings`/`chats`）→ `{data, items?, updatedAt, version}` |
+| PUT | `/api/me/sync/:kind` | 同期データ保存 `{data または items, version?, updatedAt?}`。古い版は409で現在値を返す。settingsの秘密キーは除去。chats（チャット履歴）は最新200件・1MB上限で古いものから間引く |
 | GET | `/api/usage` | 使用量内訳（件数・バイト数・上限・DBバックエンド/ファイルサイズ） |
 | GET | `/api/admin/settings` | サーバー設定取得（admin専用。Googleシークレットは `hasGoogleClientSecret` のみ） |
 | PUT | `/api/admin/settings` | サーバー設定変更（admin専用、環境変数より優先） |
@@ -163,7 +163,8 @@ docker compose start
 ## ユーザー毎データ同期
 
 `GET/PUT /api/me/sync/:kind`（kind: `reminders` / `schedules` / `memory` /
-`settings`）で、リマインド・スケジュール・長期メモリ・設定をユーザー毎に
+`settings` / `chats`）で、リマインド・スケジュール・長期メモリ・設定・
+チャット履歴をユーザー毎に
 サーバー保存できる。別デバイスで同じアカウントにログインすれば同じ状態になる。
 セッション/デバイストークンのどちらでも使える。
 
@@ -174,7 +175,9 @@ docker compose start
   `version` が無く `updatedAt` が保存済みより古い場合も409。
   どちらも付けなければ最終書き込み優先。成功すると `version` が1増え、
   `updatedAt` はサーバー時刻で単調増加する。
-- 1kindあたり上限1MB（`SYNC_MAX_BYTES`）。超えると413。
+- 1kindあたり上限1MB（`SYNC_MAX_BYTES`）。超えると413。ただし `chats`
+  （チャット履歴）は肥大防止のため最新200件だけ保持し、1MBを超える分は
+  古いものから間引いて保存する（間引いた件数は応答の `pruned` に出る）。
 - `settings` は `apiKey` / `token` / `password` / `secret` 系のキーを
   サーバー側でも再帰的に除去してから保存する（除去したキーは応答の
   `strippedSecretKeys` に出る）。`weeklyTokenLimit` のような秘密でない

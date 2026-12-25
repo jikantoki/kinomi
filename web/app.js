@@ -113,10 +113,19 @@ function chatHistory() {
     return Array.isArray(items) ? items.filter((m) => m && typeof m.content === 'string') : [];
   } catch { return []; }
 }
+// チャット履歴同期の状態（詳細は pullChatSync / pushChatSync）。
+let chatSyncTimer = null;
+let chatSyncPending = false;
+let applyingChatSync = false; // サーバー取得分を反映中はpushし返さない
 function saveChatHistory(items) {
   localStorage.setItem('kinomi.chatHistory', JSON.stringify(items.slice(-200)));
   renderContextUsage();
   if (typeof renderChat === 'function') renderChat();
+  // ログイン中は送信・回答確定のたびにデバウンスpushする。
+  // 未ログイン時は従来どおりローカルのみ。
+  if (!applyingChatSync && typeof notifyChatChanged === 'function') {
+    notifyChatChanged();
+  }
 }
 // src/llm.js estimateTokens と同じ概算（CJK約1文字=1、他は約4文字=1）。
 function estimateTokens(text) {
@@ -268,6 +277,7 @@ function resetServerScopedState() {
   lastDevices = null;
   if (typeof renderLlmSetupBanner === 'function') renderLlmSetupBanner();
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
+  if (typeof clearChatSyncLocal === 'function') clearChatSyncLocal();
   $('adminSection').hidden = true;
   renderAdminTabVisibility(false);
   $('librarySection').hidden = true;
@@ -946,6 +956,7 @@ function logout() {
   authState = 'out';
   // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
+  if (typeof clearChatSyncLocal === 'function') clearChatSyncLocal();
   $('adminSection').hidden = true;
   renderAdminTabVisibility(false);
   $('librarySection').hidden = true;
@@ -2045,6 +2056,7 @@ async function refreshNotifySection() {
   if (!show) return;
   renderScheduleList();
   // ログイン時・起動時（トークン保持時）にサーバーからpullする
+  await pullChatSync().catch((e) => log(`チャット履歴の同期失敗（ローカル保持）: ${e.message}`));
   await pullScheduleSync().catch((e) => {
     setStatus('scheduleStatus', `同期失敗（ローカル保持）: ${e.message}`, 'err');
   });
@@ -2338,6 +2350,149 @@ function notifyScheduleChanged(itemKind) {
   scheduleSyncTimer = setTimeout(() => {
     scheduleSyncTimer = null;
     pushScheduleSync().catch((e) => setStatus('scheduleStatus', `同期失敗（ローカル保持）: ${e.message}`, 'err'));
+  }, 800);
+}
+
+// チャット履歴: サーバー同期（/api/me/sync/chats）。
+// ローカル（localStorage kinomi.chatHistory）はキャッシュ兼オフライン保持。
+// ログイン時にpull、送信・回答確定時にデバウンスpush。競合はスケジュール同期と
+// 同じく楽観ロック（version）＋ updatedAt の新しい方を採用する。
+// サーバー側は最新200件・1MB上限で古いものから間引く。
+// ログアウト・サーバー切替ではローカル履歴とメタを消し、別ユーザーの履歴と
+// 混ざらないようにする。未ログイン時は従来どおりローカルのみ。
+function chatSyncMeta() {
+  try { return JSON.parse(localStorage.getItem('kinomi.chatSyncMeta') || '{}'); }
+  catch { return {}; }
+}
+function saveChatSyncMeta(meta) {
+  localStorage.setItem('kinomi.chatSyncMeta', JSON.stringify(meta));
+}
+function clearChatSyncLocal() {
+  if (chatSyncTimer) clearTimeout(chatSyncTimer);
+  chatSyncTimer = null;
+  chatSyncPending = false;
+  localStorage.removeItem('kinomi.chatHistory');
+  localStorage.removeItem('kinomi.chatSyncMeta');
+  renderContextUsage();
+  if (typeof renderChat === 'function') renderChat();
+}
+function applyServerChatHistory(items) {
+  applyingChatSync = true;
+  try {
+    saveChatHistory(Array.isArray(items) ? items : []);
+  } finally {
+    applyingChatSync = false;
+  }
+}
+
+async function pullChatSync() {
+  if (!store.token) return;
+  const meta = chatSyncMeta();
+  try {
+    const record = syncRecordOf(await api('GET', '/api/me/sync/chats'));
+    const local = chatHistory();
+    if (!record || record.data === null || record.data === undefined
+      || (Array.isArray(record.data) && !record.data.length && !record.version)) {
+      // サーバー未保存: ローカル履歴があれば初回pushで移行する
+      if (local.length) {
+        chatSyncPending = true;
+        await pushChatSync();
+      }
+      return;
+    }
+    const serverItems = Array.isArray(record.data) ? record.data : [];
+    const serverTime = record.updatedAt ? Date.parse(record.updatedAt) : null;
+    const localTime = meta.localUpdatedAt ? Date.parse(meta.localUpdatedAt) : null;
+    if (JSON.stringify(local) === JSON.stringify(serverItems)) {
+      saveChatSyncMeta({
+        version: record.version, updatedAt: record.updatedAt,
+        localUpdatedAt: record.updatedAt, dirty: false,
+      });
+    } else if (local.length && meta.dirty && localTime
+      && (!serverTime || localTime > serverTime)) {
+      // 未送信のローカル変更が新しい: サーバーのversionを土台にpushする
+      saveChatSyncMeta({ ...meta, version: record.version });
+      chatSyncPending = true;
+      log('チャット履歴の競合: ローカルの新しい方を採用');
+      await pushChatSync();
+    } else {
+      applyServerChatHistory(serverItems);
+      saveChatSyncMeta({
+        version: record.version, updatedAt: record.updatedAt,
+        localUpdatedAt: record.updatedAt, dirty: false,
+      });
+      if (local.length && localTime) log('チャット履歴の競合: サーバーの新しい方を採用');
+    }
+  } catch (err) {
+    log(`チャット履歴の同期失敗（ローカル保持）: ${err.message}`);
+  }
+}
+
+async function pushChatSync() {
+  if (!store.token || !chatSyncPending) return;
+  chatSyncPending = false;
+  const meta = chatSyncMeta();
+  const localUpdatedAt = meta.localUpdatedAt || new Date().toISOString();
+  try {
+    const record = syncRecordOf(await api('PUT', '/api/me/sync/chats', {
+      data: chatHistory(),
+      ...(meta.version !== undefined && meta.version !== null
+        ? { version: meta.version } : {}),
+      updatedAt: localUpdatedAt,
+    }));
+    saveChatSyncMeta({
+      version: record?.version ?? meta.version ?? null,
+      updatedAt: record?.updatedAt || localUpdatedAt,
+      localUpdatedAt, dirty: false,
+    });
+  } catch (err) {
+    const current = err.status === 409 ? syncRecordOf(err.body) : null;
+    if (current) {
+      const serverTime = current.updatedAt ? Date.parse(current.updatedAt) : null;
+      const localTime = Date.parse(localUpdatedAt);
+      if (localTime && (!serverTime || localTime > serverTime)) {
+        // ローカルが新しい: サーバーのversionで1回だけ再送
+        try {
+          const record = syncRecordOf(await api('PUT', '/api/me/sync/chats', {
+            data: chatHistory(), version: current.version, updatedAt: localUpdatedAt,
+          }));
+          saveChatSyncMeta({
+            version: record?.version ?? null,
+            updatedAt: record?.updatedAt || localUpdatedAt,
+            localUpdatedAt, dirty: false,
+          });
+          log('チャット履歴の競合: ローカルの新しい方を採用');
+          return;
+        } catch (retryErr) {
+          log(`チャット履歴の同期失敗（ローカル保持）: ${retryErr.message}`);
+        }
+      } else {
+        applyServerChatHistory(Array.isArray(current.data) ? current.data : []);
+        saveChatSyncMeta({
+          version: current.version, updatedAt: current.updatedAt,
+          localUpdatedAt: current.updatedAt, dirty: false,
+        });
+        log('チャット履歴の競合: サーバーの新しい方を採用');
+        return;
+      }
+    } else {
+      log(`チャット履歴の同期失敗（ローカル保持）: ${err.message}`);
+    }
+    saveChatSyncMeta({ ...meta, localUpdatedAt, dirty: true });
+    chatSyncPending = true; // 次回pull/変更時に再試行する
+  }
+}
+
+// 変更時: ローカル保存済みの前提でデバウンスpush予約する。
+function notifyChatChanged() {
+  if (!store.token) return;
+  const meta = chatSyncMeta();
+  saveChatSyncMeta({ ...meta, localUpdatedAt: new Date().toISOString(), dirty: true });
+  chatSyncPending = true;
+  if (chatSyncTimer) clearTimeout(chatSyncTimer);
+  chatSyncTimer = setTimeout(() => {
+    chatSyncTimer = null;
+    pushChatSync().catch((e) => log(`チャット履歴の同期失敗（ローカル保持）: ${e.message}`));
   }, 800);
 }
 
