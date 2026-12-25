@@ -14,6 +14,8 @@ export const DEFAULT_CONFIG = {
   // 回答言語（ユーザー毎）。'ja'|'en'|'zh'|'ko'|'auto'。autoは翻訳チェックなし。
   language: 'ja',
   maxSteps: 60,
+  // 週間トークン上限。null=無限（既定）。数値を入れると超過時に新規タスクを拒否する。
+  weeklyTokenLimit: null,
   approvalTimeoutMs: 5 * 60 * 1000,
   permissions: DEFAULT_PERMISSION_SETTINGS,
   webhooks: [],
@@ -34,6 +36,12 @@ export const DEFAULT_CONFIG = {
   },
 };
 
+// 週間トークン上限の正規化。正の数値以外（null/未設定/不正）は無限（null）。
+export function normalizeWeeklyTokenLimit(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
 export function configPath() {
   return process.env.KINOMI_CONFIG || path.join(os.homedir(), '.kinomi', 'config.json');
 }
@@ -45,6 +53,7 @@ export function loadConfig(file = configPath()) {
       ...DEFAULT_CONFIG,
       ...raw,
       llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
+      weeklyTokenLimit: normalizeWeeklyTokenLimit(raw.weeklyTokenLimit),
       language: normalizeLanguage(raw.language),
       webhooks: raw.webhooks || [],
       webhookPermissions: raw.webhookPermissions || {},
@@ -69,6 +78,10 @@ export function loadConfig(file = configPath()) {
 export function saveConfig(config, file = configPath()) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(config, null, 2));
+}
+
+export function tokenUsagePath() {
+  return path.join(path.dirname(configPath()), 'token-usage.json');
 }
 
 export function tasksPath() {

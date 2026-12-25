@@ -60,7 +60,7 @@ export function defaultOptions() {
 // ---------- ストア ----------
 
 function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [], userLanguages: [] };
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [], userLanguages: [], tokenUsage: [], tokenLimits: [] };
 }
 
 class Store {
@@ -330,6 +330,61 @@ function publicAnswerLanguage(stored) {
     ? stored.language : DEFAULT_ANSWER_LANGUAGE;
 }
 
+// ---------- 週次トークン使用量 (v0.21) ----------
+// 週は月曜00:00 UTC開始。週キーはISO週番号で YYYY-Www。
+// 上限の既定は無限 (null)。超過しても記録は拒否せず exceeded:true を返す
+// (実行を止めるかどうかはクライアント側の判断)。
+
+const TOKEN_USAGE_KEEP_WEEKS = 12;
+
+export function tokenWeekInfo(date = new Date()) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  // 月曜始まり: getUTCDay() 日=0..土=6 -> 月曜からの日数
+  const sinceMonday = (d.getUTCDay() + 6) % 7;
+  const weekStart = new Date(d.getTime() - sinceMonday * DAY_MS);
+  // ISO週番号: その週の木曜が属する年・週
+  const thursday = new Date(weekStart.getTime() + 3 * DAY_MS);
+  const isoYear = thursday.getUTCFullYear();
+  const jan1 = Date.UTC(isoYear, 0, 1);
+  const week = Math.floor((thursday.getTime() - jan1) / (7 * DAY_MS)) + 1;
+  return {
+    week: `${isoYear}-W${String(week).padStart(2, '0')}`,
+    weekStart: weekStart.getTime(),
+    weekEnd: weekStart.getTime() + 7 * DAY_MS,
+  };
+}
+
+function emptyTokenCounts() {
+  return { promptTokens: 0, completionTokens: 0, totalTokens: 0, requests: 0 };
+}
+
+function publicTokenCounts(record) {
+  if (!record) return emptyTokenCounts();
+  return {
+    promptTokens: record.promptTokens || 0,
+    completionTokens: record.completionTokens || 0,
+    totalTokens: record.totalTokens || 0,
+    requests: record.requests || 0,
+  };
+}
+
+function validateTokenCount(value, name) {
+  if (value === undefined || value === null) return 0;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, 'invalid', `${name} は0以上の整数で指定してください`);
+  }
+  return value;
+}
+
+function validateWeeklyTokenLimit(value) {
+  if (value === null) return null; // 無限
+  if (!Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, 'invalid',
+      'weeklyTokenLimit は0以上の整数か、無制限を表す null で指定してください');
+  }
+  return value;
+}
+
 // PushSubscription の検証。endpointはhttps必須 (localhostのみhttp可)。
 function validatePushSubscription(body) {
   const endpoint = String(body?.endpoint ?? '').trim();
@@ -491,6 +546,8 @@ export function createServer(options = {}) {
   if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
   if (!Array.isArray(db.notifySettings)) db.notifySettings = [];
   if (!Array.isArray(db.userLanguages)) db.userLanguages = [];
+  if (!Array.isArray(db.tokenUsage)) db.tokenUsage = [];
+  if (!Array.isArray(db.tokenLimits)) db.tokenLimits = [];
   // VAPID鍵はadmin設定 (db.settings) が環境変数より優先
   function currentVapid() {
     return {
@@ -605,6 +662,48 @@ export function createServer(options = {}) {
     if ((auth.user.role || 'normal') !== 'admin') {
       throw new HttpError(403, 'admin_required', 'この操作にはadmin権限が必要です');
     }
+  }
+
+  // --- 週次トークン使用量 ---
+  function tokenLimitOf(userId) {
+    const stored = db.tokenLimits.find((t) => t.userId === userId);
+    return stored && Number.isInteger(stored.weeklyTokenLimit)
+      ? stored.weeklyTokenLimit : null;
+  }
+
+  function pruneTokenUsage(now = new Date()) {
+    const { weekStart } = tokenWeekInfo(now);
+    const cutoff = weekStart - (TOKEN_USAGE_KEEP_WEEKS - 1) * 7 * DAY_MS;
+    const before = db.tokenUsage.length;
+    db.tokenUsage = db.tokenUsage.filter((r) => (r.weekStart ?? 0) >= cutoff);
+    return db.tokenUsage.length !== before;
+  }
+
+  function tokenUsageSummary(userId, now = new Date()) {
+    const info = tokenWeekInfo(now);
+    const record = db.tokenUsage.find((r) => r.userId === userId && r.week === info.week);
+    const used = publicTokenCounts(record);
+    const limit = tokenLimitOf(userId);
+    return {
+      week: info.week,
+      weekStart: new Date(info.weekStart).toISOString(),
+      weekEnd: new Date(info.weekEnd).toISOString(),
+      used,
+      limit,
+      remaining: limit === null ? null : Math.max(0, limit - used.totalTokens),
+      exceeded: limit !== null && used.totalTokens > limit,
+    };
+  }
+
+  function tokenUsageHistory(userId) {
+    return db.tokenUsage
+      .filter((r) => r.userId === userId)
+      .sort((a, b) => (b.weekStart || 0) - (a.weekStart || 0))
+      .map((r) => ({
+        week: r.week,
+        weekStart: r.weekStart ? new Date(r.weekStart).toISOString() : null,
+        used: publicTokenCounts(r),
+      }));
   }
 
   function enqueueRelay(userId, { fromDeviceId = null, toDeviceId, type, payload }) {
@@ -996,6 +1095,53 @@ export function createServer(options = {}) {
       return sendJson(res, 200, { language: publicAnswerLanguage(stored) });
     }
 
+    // --- 週次トークン使用量 (v0.21) ---
+    if (method === 'POST' && pathname === '/api/usage/tokens') {
+      const auth = authenticate(req); // セッション/デバイストークン両対応
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const promptTokens = validateTokenCount(body.promptTokens, 'promptTokens');
+      const completionTokens = validateTokenCount(body.completionTokens, 'completionTokens');
+      const model = body.model === undefined || body.model === null
+        ? null : String(body.model).slice(0, 200);
+      const now = new Date();
+      pruneTokenUsage(now);
+      const info = tokenWeekInfo(now);
+      let record = db.tokenUsage.find(
+        (r) => r.userId === auth.user.id && r.week === info.week);
+      if (!record) {
+        record = {
+          userId: auth.user.id, week: info.week, weekStart: info.weekStart,
+          ...emptyTokenCounts(), models: {}, createdAt: Date.now(),
+        };
+        db.tokenUsage.push(record);
+      }
+      record.promptTokens += promptTokens;
+      record.completionTokens += completionTokens;
+      record.totalTokens += promptTokens + completionTokens;
+      record.requests += 1;
+      if (model) {
+        record.models = record.models || {};
+        record.models[model] = (record.models[model] || 0) + promptTokens + completionTokens;
+        record.lastModel = model;
+      }
+      record.updatedAt = Date.now();
+      store.save();
+      // 上限超過でも記録は拒否しない。止めるかはクライアント側判断
+      return sendJson(res, 201, {
+        ...tokenUsageSummary(auth.user.id, now),
+        recorded: { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, model },
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/me/token-usage') {
+      const auth = authenticate(req);
+      if (pruneTokenUsage()) store.save();
+      return sendJson(res, 200, {
+        ...tokenUsageSummary(auth.user.id),
+        history: tokenUsageHistory(auth.user.id),
+      });
+    }
+
     // --- ノウハウ共有 ---
     if (method === 'POST' && pathname === '/api/knowhow') {
       const auth = authenticate(req);
@@ -1312,7 +1458,93 @@ export function createServer(options = {}) {
     if (method === 'GET' && pathname === '/api/admin/users') {
       const auth = authenticate(req);
       requireAdmin(auth);
-      return sendJson(res, 200, { users: db.users.map(publicUser) });
+      if (pruneTokenUsage()) store.save();
+      return sendJson(res, 200, {
+        users: db.users.map((u) => {
+          const summary = tokenUsageSummary(u.id);
+          return {
+            ...publicUser(u),
+            weeklyTokenLimit: summary.limit,
+            tokenUsage: summary,
+          };
+        }),
+      });
+    }
+
+    // admin専用: 全ユーザーの合計トークン使用量 (今週合計+週別履歴合計+ユーザー別内訳)
+    if (method === 'GET' && pathname === '/api/admin/token-usage') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      if (pruneTokenUsage()) store.save();
+      const info = tokenWeekInfo();
+      const sumCounts = (records) => records.reduce((acc, r) => {
+        const c = publicTokenCounts(r);
+        acc.promptTokens += c.promptTokens;
+        acc.completionTokens += c.completionTokens;
+        acc.totalTokens += c.totalTokens;
+        acc.requests += c.requests;
+        return acc;
+      }, emptyTokenCounts());
+      const users = db.users.map((u) => {
+        const summary = tokenUsageSummary(u.id);
+        return {
+          id: u.id,
+          username: u.username,
+          role: u.role || 'normal',
+          weeklyTokenLimit: summary.limit,
+          used: summary.used,
+          remaining: summary.remaining,
+          exceeded: summary.exceeded,
+        };
+      }).sort((a, b) => b.used.totalTokens - a.used.totalTokens);
+      const byWeek = new Map();
+      for (const r of db.tokenUsage) {
+        if (!byWeek.has(r.week)) byWeek.set(r.week, { week: r.week, weekStart: r.weekStart || 0, records: [] });
+        byWeek.get(r.week).records.push(r);
+      }
+      const history = [...byWeek.values()]
+        .sort((a, b) => b.weekStart - a.weekStart)
+        .map((w) => ({
+          week: w.week,
+          weekStart: w.weekStart ? new Date(w.weekStart).toISOString() : null,
+          used: sumCounts(w.records),
+        }));
+      return sendJson(res, 200, {
+        week: info.week,
+        weekStart: new Date(info.weekStart).toISOString(),
+        weekEnd: new Date(info.weekEnd).toISOString(),
+        total: sumCounts(db.tokenUsage.filter((r) => r.week === info.week)),
+        history,
+        users,
+      });
+    }
+
+    const adminTokenLimit = /^\/api\/admin\/users\/([^/]+)\/token-limit$/.exec(pathname);
+    if (method === 'PUT' && adminTokenLimit) {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      if (!('weeklyTokenLimit' in body)) {
+        throw new HttpError(400, 'invalid',
+          'weeklyTokenLimit が必要です (無制限にする場合は null)');
+      }
+      const weeklyTokenLimit = validateWeeklyTokenLimit(body.weeklyTokenLimit);
+      const target = db.users.find(
+        (u) => u.id === decodeURIComponent(adminTokenLimit[1]));
+      if (!target) throw new HttpError(404, 'not_found', 'ユーザーが見つかりません');
+      let stored = db.tokenLimits.find((t) => t.userId === target.id);
+      if (!stored) {
+        stored = { userId: target.id, weeklyTokenLimit };
+        db.tokenLimits.push(stored);
+      }
+      stored.weeklyTokenLimit = weeklyTokenLimit;
+      stored.updatedAt = Date.now();
+      store.save();
+      const summary = tokenUsageSummary(target.id);
+      return sendJson(res, 200, {
+        user: { ...publicUser(target), weeklyTokenLimit, tokenUsage: summary },
+        ...summary,
+      });
     }
 
     const adminUserRole = /^\/api\/admin\/users\/([^/]+)\/role$/.exec(pathname);

@@ -108,6 +108,7 @@ async function login() {
   await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
   await refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
   await refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
+  await refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
 }
 
 function logout() {
@@ -117,6 +118,7 @@ function logout() {
   $('librarySection').hidden = true;
   $('notifySection').hidden = true;
   $('scheduleSection').hidden = true;
+  $('tokenSection').hidden = true;
   libItems = [];
   resetLibraryForm();
   attachedImages = [];
@@ -451,14 +453,43 @@ async function renderWizard() {
   });
 }
 
+async function loadAdminTokenUsage() {
+  const lib = await loadAdminLib();
+  const result = await api('GET', '/api/admin/token-usage');
+  const total = result?.total || {};
+  setStatus('adminTokenTotal',
+    `今週（${result?.week || ''}）全ユーザー合計 ${lib.formatTokenCount(total.totalTokens)} トークン`
+    + `（入力 ${lib.formatTokenCount(total.promptTokens)} / 出力 ${lib.formatTokenCount(total.completionTokens)}`
+    + ` / ${lib.formatTokenCount(total.requests)} リクエスト）`, 'ok');
+  const ranking = lib.sortUsersByTokenUsage(result?.users || []);
+  $('adminTokenRanking').innerHTML = ranking.length
+    ? ranking.map((u, i) => {
+      const summary = lib.tokenUsageSummary({
+        week: result?.week, used: u.used, limit: u.weeklyTokenLimit,
+        remaining: u.remaining, exceeded: u.exceeded,
+      });
+      return `<li class="card">
+        <div class="title">${i + 1}. ${escapeHtml(u.username)}</div>
+        <div class="meta">${escapeHtml(summary.label)}${summary.exceeded ? ' / 上限超過' : ''}</div>
+      </li>`;
+    }).join('')
+    : '<li class="empty">ユーザーがいません</li>';
+  return result;
+}
+
 async function loadAdminUsers() {
   const lib = await loadAdminLib();
   const result = await api('GET', '/api/admin/users');
   const users = lib.sortUsers(result?.users || []);
   $('adminUserList').innerHTML = users.length
-    ? users.map((u) => `<li class="card">
+    ? users.map((u) => {
+      const summary = lib.tokenUsageSummary(u.tokenUsage || {
+        used: {}, limit: u.weeklyTokenLimit ?? null,
+      });
+      return `<li class="card">
         <div class="title">${escapeHtml(u.username)}</div>
         <div class="meta">${escapeHtml(lib.roleLabel(u.role))}${u.createdAt ? ` / 作成: ${escapeHtml(new Date(u.createdAt).toLocaleString('ja-JP'))}` : ''}</div>
+        <div class="meta">${escapeHtml(summary.label)}${summary.exceeded ? ' / 上限超過' : ''}</div>
         <div class="row">
           <select data-role-for="${escapeHtml(u.id)}" style="width:auto">
             <option value="normal" ${u.role === 'normal' ? 'selected' : ''}>通常 (normal)</option>
@@ -466,8 +497,40 @@ async function loadAdminUsers() {
           </select>
           <button data-role-apply="${escapeHtml(u.id)}">ロールを変更</button>
         </div>
-      </li>`).join('')
+        <div class="row">
+          <label class="check"><input type="checkbox" data-token-unlimited="${escapeHtml(u.id)}"
+            ${summary.unlimited ? 'checked' : ''}> 無制限</label>
+          <input type="number" min="0" inputmode="numeric" style="width:160px"
+            data-token-limit="${escapeHtml(u.id)}"
+            value="${summary.unlimited ? '' : escapeHtml(summary.limit)}"
+            placeholder="週次上限トークン" ${summary.unlimited ? 'disabled' : ''}>
+          <button data-token-apply="${escapeHtml(u.id)}">上限を保存</button>
+        </div>
+      </li>`;
+    }).join('')
     : '<li class="empty">ユーザーがいません</li>';
+  document.querySelectorAll('[data-token-unlimited]').forEach((box) => {
+    box.onchange = () => {
+      const input = document.querySelector(
+        `[data-token-limit="${CSS.escape(box.dataset.tokenUnlimited)}"]`);
+      if (input) input.disabled = box.checked;
+    };
+  });
+  document.querySelectorAll('[data-token-apply]').forEach((btn) => {
+    btn.onclick = guard('adminUsersStatus', async () => {
+      const id = btn.dataset.tokenApply;
+      const unlimited = document.querySelector(
+        `[data-token-unlimited="${CSS.escape(id)}"]`)?.checked;
+      const value = document.querySelector(
+        `[data-token-limit="${CSS.escape(id)}"]`)?.value;
+      const payload = lib.tokenLimitFormToPayload({ unlimited, value });
+      await api('PUT', `/api/admin/users/${encodeURIComponent(id)}/token-limit`, payload);
+      setStatus('adminUsersStatus', '週次トークン上限を保存しました', 'ok');
+      log(`週次トークン上限変更: ${id} -> ${payload.weeklyTokenLimit === null ? '無制限' : payload.weeklyTokenLimit}`);
+      await loadAdminUsers();
+    });
+  });
+  await loadAdminTokenUsage().catch((e) => setStatus('adminTokenStatus', e.message, 'err'));
   document.querySelectorAll('[data-role-apply]').forEach((btn) => {
     btn.onclick = guard('adminUsersStatus', async () => {
       const id = btn.dataset.roleApply;
@@ -481,6 +544,31 @@ async function loadAdminUsers() {
       if (me?.user) { currentUser = me.user; await refreshAdminSection(); }
     });
   });
+}
+
+// ---- トークン使用量（自分の今週分） ----
+
+async function refreshTokenSection() {
+  $('tokenSection').hidden = !store.token;
+  if (!store.token) return;
+  await loadTokenUsage();
+}
+
+async function loadTokenUsage() {
+  const lib = await loadAdminLib();
+  const result = await api('GET', '/api/me/token-usage');
+  const summary = lib.tokenUsageSummary(result || {});
+  setStatus('tokenUsageLabel', summary.label + (summary.exceeded ? '（上限超過）' : ''),
+    summary.exceeded ? 'err' : 'ok');
+  $('tokenUsageBar').style.width = `${summary.unlimited ? 0 : summary.percent}%`;
+  $('tokenUsagePercent').textContent = summary.unlimited
+    ? '無制限' : `${summary.percent}%`;
+  setStatus('tokenUsageMeta',
+    `${summary.week} / 入力 ${lib.formatTokenCount(summary.promptTokens)}`
+    + ` / 出力 ${lib.formatTokenCount(summary.completionTokens)}`
+    + ` / ${lib.formatTokenCount(summary.requests)} リクエスト`);
+  setStatus('tokenUsageStatus', '', '');
+  return result;
 }
 
 // ---- ライブラリ（スキル/パイプライン/マクロ） ----
@@ -1172,6 +1260,8 @@ $('adminSaveBtn').onclick = guard('adminSettingsStatus', saveAdminSettings);
 $('adminReloadBtn').onclick = guard('adminSettingsStatus', loadAdminSettings);
 $('adminGoogleSaveBtn').onclick = guard('adminGoogleStatus', saveGoogleSettings);
 $('adminUsersBtn').onclick = guard('adminUsersStatus', loadAdminUsers);
+$('adminTokenReloadBtn').onclick = guard('adminTokenStatus', loadAdminTokenUsage);
+$('tokenUsageReloadBtn').onclick = guard('tokenUsageStatus', loadTokenUsage);
 $('pushEnableBtn').onclick = guard('pushStatus', enablePush);
 $('pushDisableBtn').onclick = guard('pushStatus', disablePush);
 $('notifySaveBtn').onclick = guard('notifyStatus', saveNotifySettings);
@@ -1202,4 +1292,5 @@ if (store.token) {
   refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
   refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
   refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
+  refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
 }

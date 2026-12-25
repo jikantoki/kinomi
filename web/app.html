@@ -253,6 +253,21 @@
       未設定の場合は送信されず、その旨が結果に表示されます。</p>
   </section>
 
+  <section id="tokenSection" hidden>
+    <h2>トークン使用量</h2>
+    <p class="status" id="tokenUsageLabel">確認中…</p>
+    <div class="row" style="margin-top:8px">
+      <div class="progress" style="flex:1"><div id="tokenUsageBar" style="width:0%"></div></div>
+      <span id="tokenUsagePercent" class="status"></span>
+    </div>
+    <p class="status" id="tokenUsageMeta"></p>
+    <div class="row">
+      <button id="tokenUsageReloadBtn">再読み込み</button>
+      <span id="tokenUsageStatus" class="status"></span>
+    </div>
+    <p class="status">週は月曜00:00 UTCに切り替わります。上限は管理者がユーザー毎に設定します（既定は無制限）。</p>
+  </section>
+
   <section id="scheduleSection" hidden>
     <h2>スケジュール / リマインド</h2>
     <p class="status">現在はこのブラウザに保存した分だけのローカル表示です
@@ -352,7 +367,16 @@
     <p class="status">テスト送信の前に、上の「通知設定」でこの端末の通知を許可してください。
       未設定・未購読の場合は理由が表示されます。</p>
 
+    <h3 style="font-size:14px;margin:24px 0 4px">トークン使用量（全ユーザー合計）</h3>
+    <p class="status" id="adminTokenTotal">確認中…</p>
+    <div class="row" style="margin-top:0">
+      <button id="adminTokenReloadBtn">合計を更新</button>
+      <span id="adminTokenStatus" class="status"></span>
+    </div>
+    <ul id="adminTokenRanking" class="plain" style="margin-top:12px"></ul>
+
     <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
+    <p class="status">週次トークン上限はユーザー毎に設定できます（既定は無制限）。超過しても記録は止まらず、超過として表示されます。</p>
     <div class="row" style="margin-top:0">
       <button id="adminUsersBtn">一覧を更新</button>
       <span id="adminUsersStatus" class="status"></span>

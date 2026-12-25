@@ -1,5 +1,56 @@
 // OpenAI互換APIクライアント。function calling非対応モデル向けにJSONフォールバックを持つ。
 
+// 文字数からのトークン概算。日本語（かな・漢字・ハングル等のCJK）は
+// 約1文字=1トークン、英数・記号は約4文字=1トークンとして数える。
+export function estimateTokens(text) {
+  const s = typeof text === 'string' ? text : '';
+  if (!s) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if ((cp >= 0x3040 && cp <= 0x30ff) // ひらがな・カタカナ
+      || (cp >= 0x3400 && cp <= 0x9fff) // 漢字
+      || (cp >= 0xac00 && cp <= 0xd7af) // ハングル
+      || (cp >= 0xf900 && cp <= 0xfaff)) cjk += 1;
+    else other += 1;
+  }
+  return cjk + Math.ceil(other / 4);
+}
+
+function textOf(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((v) => textOf(v?.text ?? v?.content ?? '')).join('');
+  return '';
+}
+
+// レスポンスの usage を抽出する。usage が無いサーバーでは
+// messages と応答本文の文字数から概算し estimated:true を付ける。
+export function extractUsage(data, { messages = [], message = null } = {}) {
+  const u = data?.usage;
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const prompt = num(u?.prompt_tokens ?? u?.input_tokens);
+  const completion = num(u?.completion_tokens ?? u?.output_tokens);
+  if (prompt !== null || completion !== null) {
+    const p = prompt ?? 0;
+    const c = completion ?? 0;
+    return {
+      promptTokens: p,
+      completionTokens: c,
+      totalTokens: num(u?.total_tokens) ?? (p + c),
+      estimated: false,
+    };
+  }
+  const promptText = (messages || [])
+    .map((m) => textOf(m?.content) + (m?.tool_calls ? JSON.stringify(m.tool_calls) : ''))
+    .join('\n');
+  const completionText = textOf(message?.content)
+    + (message?.tool_calls ? JSON.stringify(message.tool_calls) : '');
+  const p = estimateTokens(promptText);
+  const c = estimateTokens(completionText);
+  return { promptTokens: p, completionTokens: c, totalTokens: p + c, estimated: true };
+}
+
 export async function chatCompletion({ baseUrl, apiKey, model, messages, tools, temperature = 0.2, fetchImpl = fetch }) {
   const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
   const body = { model, messages, temperature, stream: false };
@@ -22,6 +73,9 @@ export async function chatCompletion({ baseUrl, apiKey, model, messages, tools, 
   const data = await res.json();
   const message = data.choices?.[0]?.message;
   if (!message) throw new Error('LLM APIの応答にmessageがありません');
+  // トークン使用量を message.usage に載せて返す（既存の呼び出し側は無視できる）。
+  message.usage = extractUsage(data, { messages, message });
+  if (data.model) message.model = data.model;
   return message;
 }
 

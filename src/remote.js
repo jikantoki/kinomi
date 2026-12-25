@@ -233,6 +233,30 @@ export function createRemoteClient({
       return request('GET', '/api/devices');
     },
 
+    /**
+     * トークン使用量をサーバーへ報告する（週間上限の集計用）。
+     * 報告失敗でタスクを止めないため、例外は投げず { ok:false, error } を返す。
+     */
+    async reportTokenUsage({ promptTokens = 0, completionTokens = 0, totalTokens, model = '', estimated = false } = {}) {
+      try {
+        const result = await request('POST', '/api/usage/tokens', {
+          body: {
+            promptTokens: Math.max(0, Math.round(promptTokens) || 0),
+            completionTokens: Math.max(0, Math.round(completionTokens) || 0),
+            totalTokens: totalTokens !== undefined
+              ? Math.max(0, Math.round(totalTokens) || 0)
+              : Math.max(0, Math.round(promptTokens) || 0) + Math.max(0, Math.round(completionTokens) || 0),
+            model: model || undefined,
+            estimated: Boolean(estimated),
+            deviceId: currentDeviceId || undefined,
+          },
+        });
+        return { ok: true, result };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+
     /** 実行デバイスへタスク指示を送る。文字列なら指示文として扱う。 */
     sendTask(task, options = {}) {
       const body = typeof task === 'string'

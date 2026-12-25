@@ -202,11 +202,68 @@ export function sortUsers(users = []) {
   });
 }
 
+// ---- 週次トークン使用量 (v0.21) ----
+
+export function formatTokenCount(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '0';
+  return Math.trunc(v).toLocaleString('ja-JP');
+}
+
+// 使用量サマリ表示用。limit/remaining が null なら無制限。
+export function tokenUsageSummary(usage = {}) {
+  const used = usage.used || {};
+  const total = Number(used.totalTokens) || 0;
+  const limit = usage.limit === null || usage.limit === undefined
+    ? null : Number(usage.limit);
+  const remaining = limit === null ? null
+    : (usage.remaining === null || usage.remaining === undefined
+      ? Math.max(0, limit - total) : Number(usage.remaining));
+  const percent = limit === null || limit <= 0
+    ? (limit === 0 && total > 0 ? 100 : 0)
+    : Math.min(100, Math.round((total / limit) * 100));
+  return {
+    week: usage.week || '',
+    totalTokens: total,
+    promptTokens: Number(used.promptTokens) || 0,
+    completionTokens: Number(used.completionTokens) || 0,
+    requests: Number(used.requests) || 0,
+    limit,
+    remaining,
+    exceeded: Boolean(usage.exceeded) || (limit !== null && total > limit),
+    unlimited: limit === null,
+    percent,
+    label: limit === null
+      ? `今週 ${formatTokenCount(total)} トークン使用 / 無制限`
+      : `今週 ${formatTokenCount(total)} / ${formatTokenCount(limit)} トークン（残り ${formatTokenCount(remaining)}）`,
+  };
+}
+
+// 上限編集フォーム -> PUT /api/admin/users/:id/token-limit ペイロード
+export function tokenLimitFormToPayload({ unlimited = false, value = '' } = {}) {
+  if (unlimited) return { weeklyTokenLimit: null };
+  const n = Number(value);
+  if (value === '' || value === null || value === undefined
+    || !Number.isInteger(n) || n < 0) {
+    throw new Error('週次トークン上限は0以上の整数で入力するか、「無制限」にチェックしてください');
+  }
+  return { weeklyTokenLimit: n };
+}
+
+// ユーザー別ランキング (今週使用量の多い順)
+export function sortUsersByTokenUsage(users = []) {
+  const totalOf = (u) => Number(
+    u?.tokenUsage?.used?.totalTokens ?? u?.used?.totalTokens ?? 0) || 0;
+  return [...users].sort((a, b) => totalOf(b) - totalOf(a)
+    || String(a.username).localeCompare(String(b.username)));
+}
+
 if (typeof window !== 'undefined') {
   window.KinomiAdmin = {
     ROLES, isAdmin, canShowAdmin, roleLabel, isValidRole,
     NUMERIC_SETTINGS, settingsToForm, formToSettingsPayload,
     GOOGLE_SETUP_STEPS, wizardProgress, sortUsers,
     PUSH_SETUP_STEPS, pushWizardProgress,
+    formatTokenCount, tokenUsageSummary, tokenLimitFormToPayload, sortUsersByTokenUsage,
   };
 }

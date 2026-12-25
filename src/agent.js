@@ -1,5 +1,8 @@
 // Kinomi オーケストレーター: 調査→計画→実装→検証→納品の状態機械を強制する。
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { normalizeWeeklyTokenLimit, tokenUsagePath } from './config.js';
 import { createTools, TOOL_DEFS, PHASE_TOOLS } from './tools.js';
 import { chatCompletion, extractToolCall } from './llm.js';
 import { isGitRepo, createCheckpoint, getDiffSummary } from './git.js';
@@ -58,6 +61,106 @@ function commentLanguageInstruction(language) {
   return `\n- コード内のコメント・ドキュメントコメントは${languageName(target)}で書く。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する`;
 }
 
+// ---- トークン使用量の集計と週間上限 ----
+// 週は月曜始まり（UTC）。週キー = その週の月曜の日付文字列。
+export function tokenWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dow = d.getUTCDay(); // 0=日曜
+  d.setUTCDate(d.getUTCDate() - ((dow + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+function emptyWeekUsage() {
+  return { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 };
+}
+
+export function loadTokenUsage(file) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return raw && typeof raw === 'object' && raw.weeks ? raw : { weeks: {} };
+  } catch {
+    return { weeks: {} };
+  }
+}
+
+function saveTokenUsage(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${crypto.randomUUID()}`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+// 今週の使用量と上限に対する状態。limit=null は無限。
+export function weeklyTokenStatus({ file = null, limit = null, now = new Date() } = {}) {
+  const normalizedLimit = normalizeWeeklyTokenLimit(limit);
+  const week = tokenWeekKey(now);
+  const used = file ? (loadTokenUsage(file).weeks[week] || emptyWeekUsage()) : emptyWeekUsage();
+  const remaining = normalizedLimit === null ? null : Math.max(0, normalizedLimit - used.totalTokens);
+  return {
+    week,
+    limit: normalizedLimit,
+    used: { ...used },
+    remaining,
+    exceeded: normalizedLimit !== null && used.totalTokens >= normalizedLimit,
+    // 残りが上限の20%以下になったら警告対象。
+    low: normalizedLimit !== null && remaining !== null && remaining <= normalizedLimit * 0.2,
+  };
+}
+
+// LLM呼び出し1回分をタスク状態・週別集計ファイル・サーバー報告へ記録する。
+// 記録や報告の失敗でタスクは止めない。
+function recordTokenUsage(ctx, message) {
+  const usage = message?.usage;
+  if (!usage || !ctx) return;
+  const { state } = ctx;
+  state.tokenUsage.promptTokens += usage.promptTokens || 0;
+  state.tokenUsage.completionTokens += usage.completionTokens || 0;
+  state.tokenUsage.totalTokens += usage.totalTokens || 0;
+  state.tokenUsage.calls += 1;
+  if (usage.estimated) state.tokenUsage.estimatedCalls += 1;
+
+  if (ctx.usageFile) {
+    try {
+      const data = loadTokenUsage(ctx.usageFile);
+      const week = tokenWeekKey(ctx.now());
+      const entry = data.weeks[week] || emptyWeekUsage();
+      entry.promptTokens += usage.promptTokens || 0;
+      entry.completionTokens += usage.completionTokens || 0;
+      entry.totalTokens += usage.totalTokens || 0;
+      entry.calls += 1;
+      if (usage.estimated) entry.estimatedCalls += 1;
+      data.weeks[week] = entry;
+      // 古い週は直近12週だけ残す（肥大防止）。
+      const keys = Object.keys(data.weeks).sort();
+      for (const key of keys.slice(0, Math.max(0, keys.length - 12))) delete data.weeks[key];
+      saveTokenUsage(ctx.usageFile, data);
+      const status = weeklyTokenStatus({ file: ctx.usageFile, limit: ctx.limit, now: ctx.now() });
+      state.weeklyTokenUsage = status;
+      if (status.low && !status.exceeded) {
+        state.tokenWarning = `週間トークンの残りが少なくなっています（残り ${status.remaining} / 上限 ${status.limit}）`;
+      } else if (status.exceeded) {
+        state.tokenWarning = `週間トークン上限に達しました（使用 ${status.used.totalTokens} / 上限 ${status.limit}）。実行中のタスクは止めませんが、新規タスクは開始できません`;
+      }
+    } catch { /* 集計ファイルの失敗でタスクは止めない */ }
+  }
+
+  const report = ctx.reportTokenUsage
+    || (ctx.remoteClient?.reportTokenUsage
+      ? (u) => ctx.remoteClient.reportTokenUsage(u)
+      : null);
+  if (report) {
+    Promise.resolve()
+      .then(() => report({
+        promptTokens: usage.promptTokens || 0,
+        completionTokens: usage.completionTokens || 0,
+        totalTokens: usage.totalTokens || 0,
+        model: message.model || ctx.model || '',
+        estimated: Boolean(usage.estimated),
+      }))
+      .catch(() => {});
+  }
+}
+
 export function createTaskState(instruction) {
   return {
     id: crypto.randomUUID(),
@@ -70,6 +173,7 @@ export function createTaskState(instruction) {
     evidence: [],
     failures: [],
     phaseSummaries: {},
+    tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 },
     result: null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -81,7 +185,7 @@ export function createTaskState(instruction) {
 // 最終回答が指定言語でなければ、LLMに翻訳だけを依頼するワークフロー。
 // エラーログだけ貼ると英語で返ってきがちなため、プロンプト指示に加えて
 // 出力側でも決定的判定→翻訳で担保する。失敗時は原文のまま＋記録。
-async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit }) {
+async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit, tokenCtx = null }) {
   const target = normalizeLanguage(language);
   state.language = target;
   if (!text || !needsTranslation(text, target)) return text;
@@ -103,6 +207,7 @@ async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit }
       ],
       fetchImpl,
     });
+    recordTokenUsage(tokenCtx, message);
     const translated = typeof message.content === 'string' ? message.content.trim() : '';
     if (!translated) throw new Error('翻訳結果が空でした');
     state.translated = true;
@@ -120,7 +225,7 @@ async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit }
 // 雑談素通し: ツールなしでLLMへそのまま渡し、返答をそのまま返す。
 // 検証ゲートは通さない代わりに、状態に「雑談返答」であることを明記する。
 // アラーム・Webhookは鳴らさない（作業完了ではないため）。
-async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja' }) {
+async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', tokenCtx = null }) {
   state.kind = 'chat';
   state.routeLabel = '雑談返答';
   state.phase = 'chat';
@@ -144,8 +249,9 @@ async function runChatPassthrough({ state, instruction, llm, fetchImpl, history,
       ],
       fetchImpl,
     });
+    recordTokenUsage(tokenCtx, message);
     const rawText = typeof message.content === 'string' ? message.content : '';
-    const text = await translateIfNeeded({ state, text: rawText, llm, fetchImpl, language, emit });
+    const text = await translateIfNeeded({ state, text: rawText, llm, fetchImpl, language, emit, tokenCtx });
     state.status = 'chat';
     state.result = { summary: text, unverified: [], kind: 'chat', label: '雑談返答', ...(state.translated ? { translated: true, originalLanguage: state.originalLanguage } : {}) };
     emit('finished', { text });
@@ -177,8 +283,42 @@ export async function runTask({
   hasAttachments = false,
   history = [], // 素通し時に含める会話履歴 [{role:'user'|'assistant', content}]
   language = 'ja', // 回答言語 'ja'|'en'|'zh'|'ko'|'auto'（autoは翻訳チェックなし）
+  weeklyTokenLimit = null, // 週間トークン上限。null=無限（既定）
+  tokenUsageFile = null, // 週別集計ファイル。未指定で上限ありなら config 隣の token-usage.json
+  reportTokenUsage = null, // 使用量のサーバー報告（注入）。失敗してもタスクは止めない
+  remoteClient = null, // reportTokenUsage を持つリモートクライアントでも可
+  now = null, // テスト用の現在時刻注入（Date か () => Date）
 }) {
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
+  if (!state.tokenUsage) {
+    state.tokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 };
+  }
+  const limit = normalizeWeeklyTokenLimit(weeklyTokenLimit);
+  const nowFn = typeof now === 'function' ? now : () => (now instanceof Date ? now : new Date());
+  // 上限も報告先も無い場合は集計ファイルへ書かない（無限運用で副作用を増やさない）。
+  const usageFile = tokenUsageFile || (limit !== null ? tokenUsagePath() : null);
+  const tokenCtx = {
+    state, limit, usageFile, reportTokenUsage, remoteClient,
+    model: llm?.model || '', now: nowFn,
+  };
+  // 週間上限チェック: 超過時は新規タスク開始を拒否する（実行中・再開は止めない）。
+  if (!resumeFrom && limit !== null) {
+    const status = weeklyTokenStatus({ file: usageFile, limit, now: nowFn() });
+    state.weeklyTokenUsage = status;
+    if (status.exceeded) {
+      state.status = 'rejected';
+      state.tokenLimitExceeded = true;
+      state.result = {
+        summary: `週間トークン上限に達しているため、新規タスクを開始できません（今週の使用 ${status.used.totalTokens} / 上限 ${status.limit}、週: ${status.week}〜）。上限はadmin設定で変更できます`,
+        unverified: ['タスク未実行'],
+      };
+      onEvent({ type: 'rejected', state: structuredClone(state), reason: 'weekly-token-limit' });
+      return state;
+    }
+    if (status.low) {
+      state.tokenWarning = `週間トークンの残りが少なくなっています（残り ${status.remaining} / 上限 ${status.limit}）`;
+    }
+  }
   // 雑談・その場の返答はワークフローに入れずLLM素通しで返す。
   // 再開（resumeFrom）は既にワークフローに入っているので対象外。
   const passthroughEnabled = chatPassthrough !== false && chatPassthrough?.enabled !== false;
@@ -190,7 +330,7 @@ export async function runTask({
   state.route = routing.route;
   state.routeReason = routing.reason;
   if (routing.route === 'chat') {
-    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language });
+    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, tokenCtx });
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
   const messages = [
@@ -236,6 +376,7 @@ export async function runTask({
         tools: allowed.map((name) => TOOL_DEFS[name]),
         fetchImpl,
       });
+      recordTokenUsage(tokenCtx, message);
     } catch (err) {
       state.status = 'failed';
       state.result = { summary: `LLM接続失敗: ${err.message}`, unverified: ['タスク未完了'] };
@@ -302,7 +443,7 @@ export async function runTask({
       }
       state.status = hasEvidence ? 'completed' : 'completed-unverified';
       const summary = await translateIfNeeded({
-        state, text: call.args.summary || '', llm, fetchImpl, language, emit,
+        state, text: call.args.summary || '', llm, fetchImpl, language, emit, tokenCtx,
       });
       state.result = {
         summary, unverified,
