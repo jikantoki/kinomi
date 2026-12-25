@@ -139,7 +139,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo"><img src="../web/icons/icon-192.png" alt=""><span>Kinomi<small>HOME AGENT HARNESS v0.28</small></span><button class="theme-toggle" type="button">テーマ切替</button></div>
+    <div class="logo"><img src="../web/icons/icon-192.png" alt=""><span>Kinomi<small>HOME AGENT HARNESS v0.29</small></span><a href="../web/about.html" id="aboutLink" style="margin-left:auto;font-size:13px;color:var(--sub)">製作者情報</a><button class="theme-toggle" type="button">テーマ切替</button></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
       <div class="folder-bar">
@@ -197,7 +197,34 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <select id="screenshotList"><option value="">（なし）</option></select>
       <button class="ghost" id="refreshScreenshots" type="button">更新</button>
     </div>
+    <h5>接続先サーバー</h5>
+    <label>サーバー選択</label>
+    <select id="serverSelect"></select>
+    <label>サーバー名</label>
+    <input id="serverName" placeholder="例: 自宅サーバー">
+    <label>サーバーURL</label>
+    <input id="serverUrl" placeholder="https://kinomi.enoki.xyz">
+    <div class="row" style="margin-top:8px;flex-wrap:wrap">
+      <button class="ghost" id="serverAdd" type="button">追加</button>
+      <button class="ghost" id="serverSave" type="button">編集を保存</button>
+      <button class="ghost" id="serverRemove" type="button">削除</button>
+      <button class="ghost" id="serverTest" type="button">接続テスト</button>
+    </div>
+    <div id="serverStatus" style="font-size:12.5px;color:var(--sub);margin-top:5px"></div>
+    <div id="guestUseStatus" style="font-size:12.5px;color:var(--sub);margin-top:3px">未ログイン使用の可否を確認中…</div>
+    <label>ユーザー名</label>
+    <input id="serverUsername" autocomplete="username">
+    <label>パスワード</label>
+    <input id="serverPassword" type="password" autocomplete="current-password">
+    <div class="row" style="margin-top:8px;flex-wrap:wrap">
+      <button class="ghost" id="serverLogin" type="button">ログイン</button>
+      <button class="ghost" id="serverLogout" type="button">ログアウト</button>
+      <button class="ghost" id="serverRegisterDevice" type="button">この端末を登録</button>
+    </div>
+    <div id="serverLoginStatus" style="font-size:12.5px;color:var(--sub);margin-top:5px"></div>
+    <div style="font-size:11.5px;color:var(--sub);margin-top:3px">ログインしなくてもタスク実行はできます。ログイン状態はサーバーごとに分けて保存されます。未ログイン使用が許可されたサーバーでは、未ログインでもadminのLLM強制設定が適用されます。</div>
     <h5>設定</h5>
+    <div id="forcedLlmStatus" style="font-size:12.5px;color:var(--sub);margin-bottom:4px"></div>
     <label>LLM API（OpenAI互換）</label>
     <input id="baseUrl" placeholder="http://localhost:11434/v1">
     <label>モデル名</label>

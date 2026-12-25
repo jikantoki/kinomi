@@ -36,6 +36,8 @@ export function defaultOptions() {
     port: envInt('PORT', 8787),
     dataDir: process.env.DATA_DIR || path.join(process.cwd(), 'data'),
     allowSignup: envBool('ALLOW_SIGNUP', true),
+    // 未ログイン (ゲスト) 使用の許可。既定は無効で、admin画面から有効化する
+    allowGuestUse: false,
     maxBodyBytes: envInt('MAX_BODY_BYTES', 256 * 1024),
     relayRetentionDays: envInt('RELAY_RETENTION_DAYS', 7),
     relayMaxPayloadBytes: envInt('RELAY_MAX_PAYLOAD_BYTES', 10 * 1024 * 1024),
@@ -52,6 +54,11 @@ export function defaultOptions() {
     serveWeb: envBool('SERVE_WEB', true),
     webDir: process.env.WEB_DIR || '',
     adminUsername: process.env.ADMIN_USERNAME || '',
+    // admin強制LLM設定 (v0.29)。通常はadmin画面から db.settings に保存する
+    llmForceEnabled: false,
+    llmBaseUrl: '',
+    llmModel: '',
+    llmApiKey: '',
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
     // Web Push (v0.18)。鍵未設定ならプッシュ送信は明示的に失敗する
@@ -388,6 +395,44 @@ function validateWeeklyTokenLimit(value) {
   return value;
 }
 
+// ---------- admin強制LLM設定 (v0.29) ----------
+// adminが有効化すると全ユーザーのLLM接続先をこの設定に固定する。
+// llmApiKey は write-only: admin向け応答には値自体を絶対に含めない。
+
+const LLM_MODEL_MAX_LENGTH = 200;
+const LLM_API_KEY_MAX_LENGTH = 4096;
+
+// 空文字は許容する。http/https URLのみ受け付け、末尾スラッシュを除いて正規化する。
+function normalizeLlmBaseUrl(value) {
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'invalid', 'llmBaseUrl は文字列で指定してください');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new HttpError(400, 'invalid', 'llmBaseUrl は http:// または https:// で始まるURLで指定してください');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new HttpError(400, 'invalid', 'llmBaseUrl は http:// または https:// で始まるURLで指定してください');
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+function validateLlmModel(value) {
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'invalid', 'llmModel は文字列で指定してください');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > LLM_MODEL_MAX_LENGTH) {
+    throw new HttpError(400, 'invalid',
+      `llmModel は${LLM_MODEL_MAX_LENGTH}文字以内で指定してください`);
+  }
+  return trimmed;
+}
+
 // PushSubscription の検証。endpointはhttps必須 (localhostのみhttp可)。
 function validatePushSubscription(body) {
   const endpoint = String(body?.endpoint ?? '').trim();
@@ -592,9 +637,10 @@ export function createServer(options = {}) {
 
   // サーバー設定: db.settings が環境変数 (opts) より優先
   const SETTING_KEYS = [
-    'allowSignup', 'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
+    'allowSignup', 'allowGuestUse', 'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
     'relayRetentionDays', 'relayMaxPerAccount', 'googleClientId', 'googleClientSecret',
     'vapidPublicKey', 'vapidPrivateKey', 'vapidSubject',
+    'llmForceEnabled', 'llmBaseUrl', 'llmModel', 'llmApiKey',
   ];
   function setting(key) {
     return key in db.settings ? db.settings[key] : opts[key];
@@ -602,6 +648,7 @@ export function createServer(options = {}) {
   function publicSettings() {
     return {
       allowSignup: Boolean(setting('allowSignup')),
+      allowGuestUse: Boolean(setting('allowGuestUse')),
       knowhowMaxItemBytes: setting('knowhowMaxItemBytes'),
       knowhowMaxTotalBytes: setting('knowhowMaxTotalBytes'),
       relayRetentionDays: setting('relayRetentionDays'),
@@ -614,6 +661,11 @@ export function createServer(options = {}) {
       hasVapidPrivateKey: Boolean(currentVapid().privateKey),
       vapidSubject: currentVapid().subject,
       vapidConfigured: isVapidConfigured(currentVapid()),
+      llmForceEnabled: Boolean(setting('llmForceEnabled')),
+      llmBaseUrl: typeof setting('llmBaseUrl') === 'string' ? setting('llmBaseUrl') : '',
+      llmModel: typeof setting('llmModel') === 'string' ? setting('llmModel') : '',
+      // LLM APIキー自体は返さない (保存済みかどうかだけ)
+      hasLlmApiKey: Boolean(setting('llmApiKey')),
     };
   }
 
@@ -778,6 +830,15 @@ export function createServer(options = {}) {
       return sendJson(res, 200, { ok: true, service: 'kinomi-server', time: new Date().toISOString() });
     }
 
+    // ログイン前に画面が状態表示するための公開設定 (未認証可)。
+    // 返すのはこの2項目のみで、他の設定・秘密は含めない。
+    if (method === 'GET' && pathname === '/api/public/settings') {
+      return sendJson(res, 200, {
+        allowSignup: Boolean(setting('allowSignup')),
+        allowGuestUse: Boolean(setting('allowGuestUse')),
+      });
+    }
+
     // --- 静的Web配信 (紹介ページ / チャットページ) ---
     // /api/ と /healthz は従来どおりAPI側が優先。SERVE_WEB=false で無効化。
     if (opts.serveWeb && (method === 'GET' || method === 'HEAD')
@@ -832,6 +893,29 @@ export function createServer(options = {}) {
         user: publicUser(auth.user),
         via: auth.via,
         device: auth.device ? publicDevice(auth.device) : null,
+      });
+    }
+
+    // admin強制LLM設定の取得 (v0.29)。セッション/デバイストークン両対応。
+    // allowGuestUse 有効時は未認証 (ゲスト) でも取得できる。ただし
+    // Authorization ヘッダがある場合は通常どおり検証する (無効トークンは401)。
+    // 同期・ライブラリ・ノウハウ・リレー・admin設定などは従来どおり認証必須。
+    // 強制が有効なときだけ接続先を返す。?secret=0 ではAPIキーを含めない
+    // (Web表示用)。APIキーの値はログに出力しない。
+    if (method === 'GET' && pathname === '/api/me/llm-settings') {
+      if (req.headers.authorization || !setting('allowGuestUse')) {
+        authenticate(req);
+      }
+      if (!setting('llmForceEnabled')) {
+        return sendJson(res, 200, { forced: false });
+      }
+      const apiKey = typeof setting('llmApiKey') === 'string' ? setting('llmApiKey') : '';
+      return sendJson(res, 200, {
+        forced: true,
+        baseUrl: typeof setting('llmBaseUrl') === 'string' ? setting('llmBaseUrl') : '',
+        model: typeof setting('llmModel') === 'string' ? setting('llmModel') : '',
+        ...(url.searchParams.get('secret') === '0' ? {} : { apiKey }),
+        hasApiKey: Boolean(apiKey),
       });
     }
 
@@ -1488,44 +1572,65 @@ export function createServer(options = {}) {
         'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
         'relayRetentionDays', 'relayMaxPerAccount',
       ];
+      // 全項目を検証してから一括適用する (不正な項目がある場合に
+      // 先行項目だけが中途半端に反映されるのを防ぐ)
+      const updates = {};
       for (const [key, value] of Object.entries(body)) {
         if (!SETTING_KEYS.includes(key)) continue; // 未知のキーは無視
-        if (key === 'allowSignup') {
+        if (key === 'allowSignup' || key === 'allowGuestUse' || key === 'llmForceEnabled') {
           if (typeof value !== 'boolean') {
-            throw new HttpError(400, 'invalid', 'allowSignup は真偽値で指定してください');
+            throw new HttpError(400, 'invalid', `${key} は真偽値で指定してください`);
           }
-          db.settings.allowSignup = value;
+          updates[key] = value;
         } else if (numericKeys.includes(key)) {
           if (!Number.isInteger(value) || value < 1) {
             throw new HttpError(400, 'invalid', `${key} は1以上の整数で指定してください`);
           }
-          db.settings[key] = value;
+          updates[key] = value;
         } else if (key === 'googleClientId') {
-          if (value === null) db.settings.googleClientId = '';
-          else if (typeof value === 'string') db.settings.googleClientId = value.trim();
+          if (value === null) updates.googleClientId = '';
+          else if (typeof value === 'string') updates.googleClientId = value.trim();
           else throw new HttpError(400, 'invalid', 'googleClientId は文字列で指定してください');
         } else if (key === 'googleClientSecret') {
           // 空文字は「変更なし」、nullで削除
-          if (value === null) db.settings.googleClientSecret = '';
+          if (value === null) updates.googleClientSecret = '';
           else if (typeof value === 'string') {
-            if (value !== '') db.settings.googleClientSecret = value;
+            if (value !== '') updates.googleClientSecret = value;
           } else {
             throw new HttpError(400, 'invalid', 'googleClientSecret は文字列で指定してください');
           }
         } else if (key === 'vapidPublicKey' || key === 'vapidSubject') {
-          if (value === null) db.settings[key] = '';
-          else if (typeof value === 'string') db.settings[key] = value.trim();
+          if (value === null) updates[key] = '';
+          else if (typeof value === 'string') updates[key] = value.trim();
           else throw new HttpError(400, 'invalid', `${key} は文字列で指定してください`);
         } else if (key === 'vapidPrivateKey') {
           // 空文字は「変更なし」、nullで削除 (Googleシークレットと同じ方式)
-          if (value === null) db.settings.vapidPrivateKey = '';
+          if (value === null) updates.vapidPrivateKey = '';
           else if (typeof value === 'string') {
-            if (value !== '') db.settings.vapidPrivateKey = value.trim();
+            if (value !== '') updates.vapidPrivateKey = value.trim();
           } else {
             throw new HttpError(400, 'invalid', 'vapidPrivateKey は文字列で指定してください');
           }
+        } else if (key === 'llmBaseUrl') {
+          updates.llmBaseUrl = normalizeLlmBaseUrl(value);
+        } else if (key === 'llmModel') {
+          updates.llmModel = validateLlmModel(value);
+        } else if (key === 'llmApiKey') {
+          // write-only: 空文字は「変更なし」、nullで削除
+          if (value === null) updates.llmApiKey = '';
+          else if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.length > LLM_API_KEY_MAX_LENGTH) {
+              throw new HttpError(400, 'invalid',
+                `llmApiKey は${LLM_API_KEY_MAX_LENGTH}文字以内で指定してください`);
+            }
+            if (trimmed !== '') updates.llmApiKey = trimmed;
+          } else {
+            throw new HttpError(400, 'invalid', 'llmApiKey は文字列で指定してください');
+          }
         }
       }
+      Object.assign(db.settings, updates);
       store.save();
       return sendJson(res, 200, { settings: publicSettings() });
     }
@@ -1588,6 +1693,40 @@ export function createServer(options = {}) {
           ...(r.gone ? { gone: true } : {}),
         })),
       });
+    }
+
+    // admin専用: 新規アカウント作成。allowSignup=false でも作成できる
+    // (自己登録を止めた状態でadminがアカウントを発行する運用用)。
+    // パスワードはハッシュのみ保存し、応答には含めない。
+    if (method === 'POST' && pathname === '/api/admin/users') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const rawBody = await readJsonBody(req, opts.maxBodyBytes);
+      const body = isPlainObject(rawBody) ? rawBody : {};
+      const username = String(body.username ?? '').trim();
+      const password = String(body.password ?? '');
+      const role = body.role === undefined || body.role === null || body.role === ''
+        ? 'normal' : body.role;
+      if (!username) throw new HttpError(400, 'invalid', 'username が必要です');
+      if (password.length < 8) {
+        throw new HttpError(400, 'invalid', 'パスワードは8文字以上にしてください');
+      }
+      if (!['admin', 'normal'].includes(role)) {
+        throw new HttpError(400, 'invalid', 'role は admin か normal です');
+      }
+      if (db.users.some((u) => u.username === username)) {
+        throw new HttpError(409, 'username_taken', 'そのユーザー名は既に使われています');
+      }
+      const user = {
+        id: newId(),
+        username,
+        passwordHash: await hashPassword(password),
+        role,
+        createdAt: Date.now(),
+      };
+      db.users.push(user);
+      store.save();
+      return sendJson(res, 201, { user: publicUser(user) });
     }
 
     if (method === 'GET' && pathname === '/api/admin/users') {

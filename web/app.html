@@ -114,13 +114,27 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   <span class="sub">ブラウザ / Android 共通の操作クライアント</span>
   <span id="connStatus" class="status">未ログイン</span>
   <a href="index.html" style="color:var(--muted);font-size:13px">← Kinomi紹介ページへ</a>
+  <a href="about.html" style="color:var(--muted);font-size:13px">製作者情報</a>
   <button class="theme-toggle" type="button">テーマ切替</button>
 </header>
 <main>
   <section>
     <h2>接続・ログイン</h2>
+    <label for="serverSelect">接続先サーバー</label>
+    <select id="serverSelect"></select>
+    <label for="serverName">サーバー名</label>
+    <input id="serverName" placeholder="例: 自宅サーバー" autocomplete="off">
     <label for="serverUrl">サーバーURL</label>
-    <input id="serverUrl" type="url" placeholder="https://kinomi.example.com" autocomplete="url">
+    <input id="serverUrl" type="url" placeholder="https://kinomi.enoki.xyz" autocomplete="url">
+    <div class="row">
+      <button id="serverAddBtn" type="button">サーバーを追加</button>
+      <button id="serverSaveBtn" type="button">編集を保存</button>
+      <button id="serverRemoveBtn" type="button" class="danger">削除</button>
+      <button id="serverTestBtn" type="button">接続テスト</button>
+      <span id="serverStatus" class="status"></span>
+    </div>
+    <p class="status" id="publicSettingsStatus">サーバーの公開設定を確認中…</p>
+    <p class="status" id="forcedLlmStatus"></p>
     <label for="username">ユーザー名</label>
     <input id="username" autocomplete="username">
     <label for="password">パスワード</label>
@@ -130,6 +144,8 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <button id="logoutBtn">ログアウト</button>
       <span id="loginStatus" class="status"></span>
     </div>
+    <p class="status">ログイン状態（トークン・デバイス登録）はサーバーごとに分けて保存されます。
+      サーバーを切り替えると、そのサーバー用のログイン状態に切り替わります。</p>
   </section>
 
   <section>
@@ -370,7 +386,16 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 
     <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
     <label class="check"><input type="checkbox" id="adminAllowSignup">
-      新規登録を許可する</label>
+      新規アカウント追加の許可（allowSignup）</label>
+    <p class="status" id="adminAllowSignupState"></p>
+    <p class="status">ONのとき、誰でも新規アカウントを登録できます。OFFでも、下の「新規アカウント追加」
+      フォームから管理者がアカウントを作成できます。</p>
+    <label class="check"><input type="checkbox" id="adminAllowGuestUse">
+      未ログイン使用の許可（allowGuestUse）</label>
+    <p class="status" id="adminAllowGuestUseState"></p>
+    <p class="status">ONのとき、未ログインでも実行デバイス（Electron / CLI）でのチャット／タスク実行と
+      LLM強制設定の取得ができます。同期・ライブラリ・ノウハウ・リレー・管理画面は
+      未ログインでは使えません。</p>
     <label for="adminKnowhowMaxItem">ノウハウ1件の上限（バイト）</label>
     <input id="adminKnowhowMaxItem" type="number" min="1" inputmode="numeric">
     <label for="adminKnowhowMaxTotal">ノウハウ合計の上限（バイト）</label>
@@ -383,6 +408,25 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <button id="adminSaveBtn" class="primary">設定を保存</button>
       <button id="adminReloadBtn">再読み込み</button>
       <span id="adminSettingsStatus" class="status"></span>
+    </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">LLM強制適用</h3>
+    <p class="status">有効にすると、全ユーザーの実行デバイス（Electron / CLI）が
+      ここで指定したLLM接続先・モデルを強制的に使います（各端末のローカル設定より優先）。</p>
+    <label class="check"><input type="checkbox" id="adminLlmForceEnabled">
+      LLM設定を全ユーザーへ強制適用する</label>
+    <label for="adminLlmBaseUrl">LLM API（OpenAI互換）</label>
+    <input id="adminLlmBaseUrl" type="url" placeholder="http://localhost:11434/v1" autocomplete="off">
+    <label for="adminLlmModel">モデル名</label>
+    <input id="adminLlmModel" placeholder="例: qwen3-coder:30b" autocomplete="off">
+    <label for="adminLlmApiKey">APIキー（不要なら空）</label>
+    <input id="adminLlmApiKey" type="password" autocomplete="off" placeholder="未保存">
+    <p class="status" id="adminLlmApiKeyState"></p>
+    <p class="status">注意: apiKeyは認証済み全ユーザーへ配布されます。外部有料APIのキーはその前提で
+      設定してください（未ログイン使用が許可されている場合は未ログインの端末にも配布されます）。</p>
+    <div class="row">
+      <button id="adminLlmSaveBtn" class="primary">LLM強制設定を保存</button>
+      <span id="adminLlmStatus" class="status"></span>
     </div>
 
     <h3 style="font-size:14px;margin:24px 0 4px">Google連携セットアップ</h3>
@@ -440,6 +484,22 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     <ul id="adminTokenRanking" class="plain" style="margin-top:12px"></ul>
 
     <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
+    <h4 style="font-size:13px;margin:12px 0 4px">新規アカウント追加</h4>
+    <p class="status">新規アカウント追加の許可（allowSignup）がOFFでも、管理者はここから
+      アカウントを作成できます。</p>
+    <label for="adminNewUsername">ユーザー名</label>
+    <input id="adminNewUsername" autocomplete="off">
+    <label for="adminNewPassword">初期パスワード</label>
+    <input id="adminNewPassword" type="password" autocomplete="new-password">
+    <label for="adminNewRole">ロール</label>
+    <select id="adminNewRole">
+      <option value="normal">通常 (normal)</option>
+      <option value="admin">管理者 (admin)</option>
+    </select>
+    <div class="row">
+      <button id="adminCreateUserBtn" class="primary">アカウントを作成</button>
+      <span id="adminCreateUserStatus" class="status"></span>
+    </div>
     <p class="status">週次トークン上限はユーザー毎に設定できます（既定は無制限）。超過しても記録は止まらず、超過として表示されます。</p>
     <div class="row" style="margin-top:0">
       <button id="adminUsersBtn">一覧を更新</button>
@@ -454,7 +514,8 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   </section>
 </main>
 <script type="module" src="alarm.js"></script>
-<script src="app.js"></script>
+<script type="module" src="servers.js"></script>
+<script type="module" src="app.js"></script>
 <script>
 // PWA: Service Worker登録 (アプリシェルのキャッシュとWeb Push受信を兼ねる)
 if ('serviceWorker' in navigator) {

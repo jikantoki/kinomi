@@ -1,15 +1,64 @@
 // Kinomi Remote: ブラウザ/Android(Capacitor)共通の操作クライアント。
 // 外部依存なし。サーバーAPIの契約は src/remote.js と同じ。
-'use strict';
+// 接続先サーバーは複数登録でき、ログイン状態（トークン・デバイスID）は
+// サーバーごとに分離して保持する（servers.js の登録簿を localStorage に保存）。
+import {
+  normalizeServerUrl,
+  normalizeServerRegistry,
+  addServer,
+  updateServer,
+  removeServer,
+  selectServer,
+  activeServer,
+  setServerSession,
+} from './servers.js';
 
 const $ = (id) => document.getElementById(id);
+
+// ---- 接続先サーバー登録簿 ----
+// 旧形式（kinomi.serverUrl / kinomi.token / kinomi.deviceId）は初回だけ
+// 登録簿へ引き継ぎ、引き継いだら旧キーは消す（トークンの二重保持を避ける）。
+function loadServerRegistry() {
+  const raw = localStorage.getItem('kinomi.servers');
+  const legacy = {
+    serverUrl: localStorage.getItem('kinomi.serverUrl') || '',
+    token: localStorage.getItem('kinomi.token') || '',
+    deviceId: localStorage.getItem('kinomi.deviceId') || '',
+  };
+  const registry = normalizeServerRegistry(raw, legacy);
+  localStorage.setItem('kinomi.servers', JSON.stringify(registry));
+  if (legacy.serverUrl || legacy.token || legacy.deviceId) {
+    localStorage.removeItem('kinomi.serverUrl');
+    localStorage.removeItem('kinomi.token');
+    localStorage.removeItem('kinomi.deviceId');
+  }
+  return registry;
+}
+
+let serverRegistry = loadServerRegistry();
+
+function saveServerRegistry(registry) {
+  serverRegistry = normalizeServerRegistry(registry);
+  localStorage.setItem('kinomi.servers', JSON.stringify(serverRegistry));
+  return serverRegistry;
+}
+
+function currentServer() {
+  return activeServer(serverRegistry);
+}
+
+// token / deviceId は常に「選択中サーバー」のものを読み書きする。
+// 切替時に別サーバーのトークンを送らないための要。
 const store = {
-  get serverUrl() { return localStorage.getItem('kinomi.serverUrl') || ''; },
-  set serverUrl(v) { localStorage.setItem('kinomi.serverUrl', v); },
-  get token() { return localStorage.getItem('kinomi.token') || ''; },
-  set token(v) { v ? localStorage.setItem('kinomi.token', v) : localStorage.removeItem('kinomi.token'); },
-  get deviceId() { return localStorage.getItem('kinomi.deviceId') || ''; },
-  set deviceId(v) { v ? localStorage.setItem('kinomi.deviceId', v) : localStorage.removeItem('kinomi.deviceId'); },
+  get serverUrl() { return currentServer().url; },
+  get token() { return currentServer().token || ''; },
+  set token(v) {
+    saveServerRegistry(setServerSession(serverRegistry, serverRegistry.activeServerId, { token: v || '' }));
+  },
+  get deviceId() { return currentServer().deviceId || ''; },
+  set deviceId(v) {
+    saveServerRegistry(setServerSession(serverRegistry, serverRegistry.activeServerId, { deviceId: v || '' }));
+  },
   get alarmAuto() { return localStorage.getItem('kinomi.alarmAuto') !== '0'; }, // 既定ON
   set alarmAuto(v) { localStorage.setItem('kinomi.alarmAuto', v ? '1' : '0'); },
 };
@@ -133,16 +182,20 @@ function escapeHtml(value) {
   }[c]));
 }
 
+// APIの宛先は入力欄ではなく、選択中サーバーの登録URL。
+// 呼び出し時点のサーバーとそのトークンに固定し、途中で切り替えても
+// 別サーバーのトークンを送らない。
 function baseUrl() {
-  return $('serverUrl').value.trim().replace(/\/+$/, '');
+  return currentServer().url;
 }
 
 async function api(method, path, body) {
-  const root = baseUrl();
+  const server = currentServer();
+  const root = server.url;
   if (!root) throw new Error('サーバーURLを入力してください');
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (store.token) headers.Authorization = `Bearer ${store.token}`;
+  if (server.token) headers.Authorization = `Bearer ${server.token}`;
   const response = await fetch(`${root}${path}`, {
     method,
     headers,
@@ -167,21 +220,289 @@ async function api(method, path, body) {
 }
 
 function refreshConnStatus() {
-  setStatus('connStatus', store.token ? 'ログイン中' : '未ログイン', store.token ? 'ok' : '');
+  const server = currentServer();
+  setStatus('connStatus',
+    store.token ? `ログイン中（${server.name}）` : `未ログイン（${server.name}）`,
+    store.token ? 'ok' : '');
+}
+
+// ---- 接続先サーバーの選択・追加・編集・削除・接続テスト ----
+
+let serverStateSeq = 0; // 切替前の取得結果を後から表示しないための世代番号
+let lastPublicSettings = null; // 選択中サーバーの { allowSignup, allowGuestUse }
+
+function renderServerControls() {
+  const server = currentServer();
+  $('serverSelect').innerHTML = serverRegistry.servers
+    .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}（${escapeHtml(s.url)}）</option>`)
+    .join('');
+  $('serverSelect').value = server.id;
+  $('serverName').value = server.name;
+  $('serverUrl').value = server.url;
+  $('username').value = server.username || '';
+  $('password').value = '';
+}
+
+// サーバー切替時に、前サーバーのユーザー・管理・ライブラリ等の表示を残さない。
+// トークンとデバイスIDはサーバーごとに保持したまま切り替える（消さない）。
+function resetServerScopedState() {
+  currentUser = null;
+  lastPublicSettings = null;
+  if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
+  $('adminSection').hidden = true;
+  $('librarySection').hidden = true;
+  $('notifySection').hidden = true;
+  $('scheduleSection').hidden = true;
+  $('tokenSection').hidden = true;
+  libItems = [];
+  resetLibraryForm();
+  attachedImages = [];
+  renderImageThumbs();
+  $('deviceList').innerHTML = '';
+  $('targetDevice').innerHTML = '';
+  $('knowhowList').innerHTML = '';
+  approvals.clear();
+  renderApprovals();
+  stopScreenshotAuto();
+  if (screenshotTracker) screenshotTracker.clear();
+  stopPolling();
+  setStatus('publicSettingsStatus', 'サーバーの公開設定を確認中…');
+  setStatus('forcedLlmStatus', '');
+}
+
+// 認証ヘッダなし・タイムアウト付きの軽いGET（公開設定・接続テスト用）。
+async function fetchJsonNoAuth(url, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let payload = null;
+    if (text) { try { payload = JSON.parse(text); } catch { payload = null; } }
+    return { ok: response.ok, status: response.status, payload };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 選択中サーバーの公開設定（新規登録可否・未ログイン使用可否）を表示する。
+async function refreshPublicSettings(server, seq) {
+  try {
+    const { ok, status, payload } = await fetchJsonNoAuth(`${server.url}/api/public/settings`);
+    if (seq !== serverStateSeq) return null;
+    if (!ok) throw new Error(`HTTP ${status}`);
+    const settings = {
+      allowSignup: Boolean(payload?.allowSignup),
+      allowGuestUse: Boolean(payload?.allowGuestUse),
+    };
+    lastPublicSettings = settings;
+    const lines = [
+      `新規アカウント追加: ${settings.allowSignup ? '可' : '不可'}`
+      + ` ／ 未ログイン使用: ${settings.allowGuestUse ? '可' : '不可'}`,
+    ];
+    if (!server.token && settings.allowGuestUse) {
+      lines.push('未ログイン使用が許可されています。チャット／タスク実行は実行デバイス'
+        + '（Electron/CLI）で利用でき、同期・ライブラリ等はログインが必要です。');
+    } else if (!server.token) {
+      lines.push('ログインが必要です。');
+    }
+    setStatus('publicSettingsStatus', lines.join(' '), 'ok');
+    return settings;
+  } catch (err) {
+    if (seq !== serverStateSeq) return null;
+    lastPublicSettings = null;
+    setStatus('publicSettingsStatus',
+      `サーバーの公開設定を取得できませんでした（${err.name === 'AbortError' ? 'タイムアウト' : err.message}）。`
+      + '接続テストで到達可否を確認してください。', 'err');
+    return null;
+  }
+}
+
+// 選択中サーバーのLLM強制設定を secret=0 で取得して状態だけ表示する。
+// apiKey は受け取らず、万一含まれていても表示しない。
+// 未ログインでも試行する（allowGuestUse=true のサーバーでは取得できる）。
+async function refreshForcedLlmStatus(server, seq) {
+  try {
+    const headers = { Accept: 'application/json' };
+    if (server.token) headers.Authorization = `Bearer ${server.token}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let response;
+    try {
+      response = await fetch(`${server.url}/api/me/llm-settings?secret=0`, {
+        headers, signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (seq !== serverStateSeq) return;
+    if (response.status === 401 || response.status === 403) {
+      setStatus('forcedLlmStatus',
+        'LLM強制設定: ログイン後に確認できます（未ログイン使用が許可されていないサーバーでは取得できません）。');
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json().catch(() => null);
+    if (seq !== serverStateSeq) return;
+    if (data?.forced) {
+      setStatus('forcedLlmStatus',
+        `LLM強制適用中: ${data.baseUrl || ''} / ${data.model || ''}`
+        + `${data.hasApiKey ? '（APIキー設定済み）' : ''}（admin設定により固定）`, 'ok');
+    } else {
+      setStatus('forcedLlmStatus', 'LLM強制適用: なし（各端末のローカル設定を使用します）。');
+    }
+  } catch (err) {
+    if (seq !== serverStateSeq) return;
+    setStatus('forcedLlmStatus',
+      `LLM強制設定を取得できませんでした（${err.name === 'AbortError' ? 'タイムアウト' : err.message}）。`, 'err');
+  }
+}
+
+// 公開設定と強制LLM状態を取り直す（起動時・切替時・ログイン/ログアウト時・admin保存後）。
+async function refreshServerPublicState() {
+  const server = currentServer();
+  const seq = ++serverStateSeq;
+  await refreshPublicSettings(server, seq);
+  await refreshForcedLlmStatus(server, seq);
+}
+
+// 選択中サーバーを有効化する: 表示リセット → 公開設定/強制LLM取得 →
+// そのサーバーでログイン済みなら各セクションを読み直す。
+async function activateCurrentServer() {
+  resetServerScopedState();
+  renderServerControls();
+  refreshConnStatus();
+  await refreshServerPublicState();
+  if (!store.token) return;
+  startPolling();
+  await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
+  await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
+  await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+  await refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
+  await refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
+  await refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
+}
+
+async function switchServer(id) {
+  if (id === serverRegistry.activeServerId) return;
+  saveServerRegistry(selectServer(serverRegistry, id));
+  setStatus('serverStatus', `「${currentServer().name}」に切り替えました`, 'ok');
+  log(`接続先サーバー切替: ${currentServer().name}（${currentServer().url}）`);
+  await activateCurrentServer();
+}
+
+
+// 入力欄のサーバーURLを検証する。スキーム省略時は https:// を補う。
+function inputServerUrl() {
+  const raw = $('serverUrl').value.trim();
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) ? raw : `https://${raw}`;
+  try {
+    return normalizeServerUrl(candidate);
+  } catch {
+    throw new Error('サーバーURLが不正です（http:// または https:// のURLを入力してください）');
+  }
+}
+
+async function addServerFromForm() {
+  const url = inputServerUrl();
+  saveServerRegistry(addServer(serverRegistry, { name: $('serverName').value, url }));
+  setStatus('serverStatus', `「${currentServer().name}」を追加して選択しました`, 'ok');
+  log(`接続先サーバー追加: ${currentServer().name}（${currentServer().url}）`);
+  await activateCurrentServer();
+}
+
+// 名前・URLの編集を保存する。URLが変わった場合は旧トークンが消えるため
+// 表示もリセットして取り直す。名前だけなら表示更新のみ。
+async function saveServerEdit() {
+  const before = currentServer();
+  const url = inputServerUrl();
+  saveServerRegistry(updateServer(serverRegistry, before.id, {
+    name: $('serverName').value, url,
+  }));
+  if (url !== before.url) {
+    setStatus('serverStatus',
+      'サーバーURLを変更しました。旧URL用のログイン状態は消去されました。再度ログインしてください。', 'ok');
+    log(`接続先サーバーURL変更: ${before.url} -> ${url}`);
+    await activateCurrentServer();
+  } else {
+    renderServerControls();
+    refreshConnStatus();
+    setStatus('serverStatus', 'サーバー情報を保存しました', 'ok');
+  }
+}
+
+async function removeCurrentServer() {
+  const target = currentServer();
+  if (!window.confirm(`サーバー「${target.name}」（${target.url}）を削除しますか？`
+    + 'このサーバー用のログイン状態も消えます。')) return;
+  saveServerRegistry(removeServer(serverRegistry, target.id));
+  setStatus('serverStatus',
+    `「${target.name}」を削除し、「${currentServer().name}」に切り替えました`, 'ok');
+  log(`接続先サーバー削除: ${target.name}（${target.url}）`);
+  await activateCurrentServer();
+}
+
+// 入力欄のURLへ未認証で /healthz を叩き、到達可否だけを表示する
+// （ログイン試行はしない。トークンも送らない）。
+async function testServerConnection() {
+  const url = inputServerUrl();
+  setStatus('serverStatus', `接続テスト中…（${url}）`);
+  try {
+    const { ok, status, payload } = await fetchJsonNoAuth(`${url}/healthz`);
+    if (ok && payload?.ok) {
+      setStatus('serverStatus', `接続できました（${url}）`, 'ok');
+    } else if (ok) {
+      setStatus('serverStatus', `到達しましたが、Kinomiサーバーの応答ではありません（${url}）`, 'err');
+    } else {
+      setStatus('serverStatus', `到達しましたが応答が異常です（HTTP ${status} / ${url}）`, 'err');
+    }
+  } catch (err) {
+    setStatus('serverStatus',
+      `接続できませんでした（${url}）: ${err.name === 'AbortError' ? 'タイムアウト' : err.message}`, 'err');
+  }
+}
+
+// ログイン前に、入力欄で編集された名前・URLが未保存なら先に保存する
+// （旧UIの「URL欄を書き換えてログイン」の感覚を壊さないため）。
+// URL変更時は旧トークンが消え、表示もリセットされる。
+async function applyPendingServerEdit() {
+  const before = currentServer();
+  const url = inputServerUrl();
+  const name = $('serverName').value.trim();
+  if (url === before.url && (!name || name === before.name)) return;
+  const typedUsername = $('username').value;
+  const typedPassword = $('password').value;
+  saveServerRegistry(updateServer(serverRegistry, before.id, { name, url }));
+  if (url !== before.url) {
+    resetServerScopedState();
+    log(`接続先サーバーURL変更: ${before.url} -> ${url}`);
+  }
+  renderServerControls();
+  if (typedUsername) $('username').value = typedUsername;
+  if (typedPassword) $('password').value = typedPassword;
 }
 
 async function login() {
-  store.serverUrl = baseUrl();
+  await applyPendingServerEdit();
+  const serverId = serverRegistry.activeServerId;
   const result = await api('POST', '/api/login', {
     username: $('username').value.trim(),
     password: $('password').value,
   });
   const token = result?.token || result?.accessToken;
   if (!token) throw new Error('サーバーからトークンが返りませんでした');
-  store.token = token;
+  // トークンはログインしたサーバー（選択中）の分としてだけ保存する。
+  saveServerRegistry(setServerSession(serverRegistry, serverId, {
+    token,
+    username: result?.user?.username || $('username').value.trim(),
+  }));
   currentUser = result?.user || null;
   $('password').value = '';
   refreshConnStatus();
+  await refreshServerPublicState().catch(() => {});
   await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   setStatus('loginStatus', 'ログインしました', 'ok');
   log('ログイン成功');
@@ -194,6 +515,7 @@ async function login() {
 }
 
 function logout() {
+  // 消すのは選択中サーバーのトークンだけ（他サーバーのログイン状態は保持）。
   store.token = '';
   currentUser = null;
   // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
@@ -213,6 +535,8 @@ function logout() {
   refreshConnStatus();
   setStatus('loginStatus', 'ログアウトしました');
   log('ログアウト');
+  // 未ログイン状態の公開設定・強制LLM表示（未ログイン使用の可否）を取り直す。
+  refreshServerPublicState().catch(() => {});
 }
 
 async function registerThisDevice() {
@@ -223,6 +547,7 @@ async function registerThisDevice() {
     role: 'operator',
   });
   const id = result?.device?.id || result?.id || result?.deviceId;
+  // デバイス登録IDも選択中サーバーの分として保存する。
   if (id) store.deviceId = String(id);
   setStatus('deviceStatus', `登録しました${id ? ` (id: ${id})` : ''}`, 'ok');
   log(`端末登録: ${id || '(idなし)'}`);
@@ -442,8 +767,34 @@ async function refreshAdminSection() {
 async function loadAdminSettings() {
   const lib = await loadAdminLib();
   const result = await api('GET', '/api/admin/settings');
-  const form = lib.settingsToForm(result?.settings || result || {});
+  const settings = result?.settings || result || {};
+  const form = lib.settingsToForm(settings);
   $('adminAllowSignup').checked = form.allowSignup;
+  // allowGuestUse / LLM強制は admin.js の settingsToForm 対応を正とし、
+  // 未対応の版でも生settingsから読めるようフォールバックする。
+  const allowGuestUse = form.allowGuestUse !== undefined
+    ? Boolean(form.allowGuestUse) : Boolean(settings.allowGuestUse);
+  $('adminAllowGuestUse').checked = allowGuestUse;
+  setStatus('adminAllowSignupState',
+    `現在: 新規アカウント追加は${form.allowSignup ? '許可されています' : '許可されていません'}。`,
+    form.allowSignup ? 'ok' : '');
+  setStatus('adminAllowGuestUseState',
+    `現在: 未ログイン使用は${allowGuestUse ? '許可されています' : '許可されていません'}。`,
+    allowGuestUse ? 'ok' : '');
+  $('adminLlmForceEnabled').checked = form.llmForceEnabled !== undefined
+    ? Boolean(form.llmForceEnabled) : Boolean(settings.llmForceEnabled);
+  $('adminLlmBaseUrl').value = form.llmBaseUrl !== undefined
+    ? form.llmBaseUrl : String(settings.llmBaseUrl || '');
+  $('adminLlmModel').value = form.llmModel !== undefined
+    ? form.llmModel : String(settings.llmModel || '');
+  const hasLlmApiKey = form.hasLlmApiKey !== undefined
+    ? Boolean(form.hasLlmApiKey) : Boolean(settings.hasLlmApiKey);
+  $('adminLlmApiKey').value = '';
+  $('adminLlmApiKey').placeholder = hasLlmApiKey
+    ? '保存済み（変更する場合のみ入力）' : '未保存';
+  setStatus('adminLlmApiKeyState',
+    hasLlmApiKey ? 'APIキーは保存済みです（再表示しません）' : 'APIキーは未保存です',
+    hasLlmApiKey ? 'ok' : '');
   $('adminKnowhowMaxItem').value = form.knowhowMaxItemBytes;
   $('adminKnowhowMaxTotal').value = form.knowhowMaxTotalBytes;
   $('adminRelayRetention').value = form.relayRetentionDays;
@@ -469,6 +820,11 @@ async function loadAdminSettings() {
 function readAdminForm() {
   return {
     allowSignup: $('adminAllowSignup').checked,
+    allowGuestUse: $('adminAllowGuestUse').checked,
+    llmForceEnabled: $('adminLlmForceEnabled').checked,
+    llmBaseUrl: $('adminLlmBaseUrl').value,
+    llmModel: $('adminLlmModel').value,
+    llmApiKey: $('adminLlmApiKey').value,
     knowhowMaxItemBytes: $('adminKnowhowMaxItem').value,
     knowhowMaxTotalBytes: $('adminKnowhowMaxTotal').value,
     relayRetentionDays: $('adminRelayRetention').value,
@@ -478,22 +834,97 @@ function readAdminForm() {
   };
 }
 
+// admin.js の formToSettingsPayload を正とし、新キー（allowGuestUse / LLM強制）が
+// 含まれていない版でも保存できるよう不足分だけ補う。
+// llmApiKey は write-only: 入力されたときだけ送る（空欄なら既存値を維持）。
+function buildAdminSettingsPayload(lib, form) {
+  const payload = lib.formToSettingsPayload(form);
+  if (!('allowGuestUse' in payload) && form.allowGuestUse !== undefined) {
+    payload.allowGuestUse = Boolean(form.allowGuestUse);
+  }
+  if (!('llmForceEnabled' in payload) && form.llmForceEnabled !== undefined) {
+    payload.llmForceEnabled = Boolean(form.llmForceEnabled);
+    payload.llmBaseUrl = String(form.llmBaseUrl || '').trim();
+    payload.llmModel = String(form.llmModel || '').trim();
+    const llmApiKey = String(form.llmApiKey || '').trim();
+    if (llmApiKey) payload.llmApiKey = llmApiKey;
+  }
+  return payload;
+}
+
 async function saveAdminSettings() {
   const lib = await loadAdminLib();
-  const payload = lib.formToSettingsPayload(readAdminForm());
+  const payload = buildAdminSettingsPayload(lib, readAdminForm());
   await api('PUT', '/api/admin/settings', payload);
+  $('adminLlmApiKey').value = '';
   setStatus('adminSettingsStatus', '保存しました', 'ok');
   log('サーバー設定を保存');
   await loadAdminSettings();
+  await refreshServerPublicState().catch(() => {});
+}
+
+// LLM強制設定だけを保存する（基本設定と同じPUTへ現在のフォーム全体を送る）。
+async function saveLlmForceSettings() {
+  const lib = await loadAdminLib();
+  const form = readAdminForm();
+  if (form.llmForceEnabled && !String(form.llmBaseUrl || '').trim()) {
+    throw new Error('LLM強制適用を有効にする場合はLLM APIのURLを入力してください');
+  }
+  if (form.llmForceEnabled && !String(form.llmModel || '').trim()) {
+    throw new Error('LLM強制適用を有効にする場合はモデル名を入力してください');
+  }
+  const payload = buildAdminSettingsPayload(lib, form);
+  await api('PUT', '/api/admin/settings', payload);
+  $('adminLlmApiKey').value = '';
+  setStatus('adminLlmStatus',
+    form.llmForceEnabled ? 'LLM強制設定を保存しました（全ユーザーへ適用されます）'
+      : 'LLM強制適用を無効にして保存しました', 'ok');
+  log(`LLM強制設定を保存（有効: ${form.llmForceEnabled ? 'はい' : 'いいえ'}）`);
+  await loadAdminSettings();
+  await refreshServerPublicState().catch(() => {});
+}
+
+// 管理者による新規アカウント追加。allowSignup=false でも使える。
+// 初期パスワードは送信後に必ず消し、表示・ログにも出さない。
+async function createAdminUser() {
+  const lib = await loadAdminLib();
+  const form = {
+    username: $('adminNewUsername').value,
+    password: $('adminNewPassword').value,
+    role: $('adminNewRole').value,
+  };
+  let payload;
+  try {
+    payload = typeof lib.userCreateFormToPayload === 'function'
+      ? lib.userCreateFormToPayload(form)
+      : {
+        username: String(form.username || '').trim(),
+        password: String(form.password || ''),
+        role: form.role === 'admin' ? 'admin' : 'normal',
+      };
+    if (!payload.username) throw new Error('ユーザー名を入力してください');
+    if (!payload.password) throw new Error('初期パスワードを入力してください');
+    const result = await api('POST', '/api/admin/users', payload);
+    const created = result?.user || result || {};
+    setStatus('adminCreateUserStatus',
+      `アカウント「${created.username || payload.username}」を作成しました`
+      + `（${lib.roleLabel ? lib.roleLabel(created.role || payload.role) : (created.role || payload.role)}）`, 'ok');
+    log(`新規アカウント追加: ${created.username || payload.username}`);
+    $('adminNewUsername').value = '';
+    await loadAdminUsers().catch((e) => setStatus('adminUsersStatus', e.message, 'err'));
+  } finally {
+    $('adminNewPassword').value = '';
+  }
 }
 
 async function saveGoogleSettings() {
   const lib = await loadAdminLib();
   const form = readAdminForm();
   if (!form.googleClientId.trim()) throw new Error('クライアントIDを入力してください');
-  const payload = lib.formToSettingsPayload(form);
+  const payload = buildAdminSettingsPayload(lib, form);
   await api('PUT', '/api/admin/settings', payload);
   $('adminGoogleClientSecret').value = '';
+  $('adminLlmApiKey').value = '';
   markWizardDone('save');
   setStatus('adminGoogleStatus', '保存しました', 'ok');
   log('Google連携設定を保存');
@@ -1421,7 +1852,7 @@ async function generateVapid() {
 
 async function savePushSettings() {
   const lib = await loadAdminLib();
-  const payload = lib.formToSettingsPayload({
+  const payload = buildAdminSettingsPayload(lib, {
     ...readAdminForm(),
     vapidPublicKey: $('adminVapidPublicKey').value,
     vapidPrivateKey: $('adminVapidPrivateKey').value,
@@ -1429,6 +1860,7 @@ async function savePushSettings() {
   });
   await api('PUT', '/api/admin/settings', payload);
   $('adminVapidPrivateKey').value = '';
+  $('adminLlmApiKey').value = '';
   setStatus('adminPushStatus', 'プッシュ設定を保存しました', 'ok');
   log('プッシュ設定を保存');
   await loadAdminSettings();
@@ -1459,8 +1891,12 @@ function guard(statusId, fn) {
   };
 }
 
-$('serverUrl').value = store.serverUrl;
-$('serverUrl').addEventListener('change', () => { store.serverUrl = baseUrl(); });
+renderServerControls();
+$('serverSelect').onchange = guard('serverStatus', () => switchServer($('serverSelect').value));
+$('serverAddBtn').onclick = guard('serverStatus', addServerFromForm);
+$('serverSaveBtn').onclick = guard('serverStatus', saveServerEdit);
+$('serverRemoveBtn').onclick = guard('serverStatus', removeCurrentServer);
+$('serverTestBtn').onclick = guard('serverStatus', testServerConnection);
 $('loginBtn').onclick = guard('loginStatus', login);
 $('logoutBtn').onclick = logout;
 $('registerBtn').onclick = guard('deviceStatus', registerThisDevice);
@@ -1531,6 +1967,8 @@ $('libTemplateBtn').onclick = guard('libFormStatus', fillLibraryTemplate);
 $('libCancelBtn').onclick = () => { resetLibraryForm(); };
 
 $('adminSaveBtn').onclick = guard('adminSettingsStatus', saveAdminSettings);
+$('adminLlmSaveBtn').onclick = guard('adminLlmStatus', saveLlmForceSettings);
+$('adminCreateUserBtn').onclick = guard('adminCreateUserStatus', createAdminUser);
 $('adminReloadBtn').onclick = guard('adminSettingsStatus', loadAdminSettings);
 $('adminGoogleSaveBtn').onclick = guard('adminGoogleStatus', saveGoogleSettings);
 $('adminUsersBtn').onclick = guard('adminUsersStatus', loadAdminUsers);
@@ -1560,6 +1998,8 @@ if ('serviceWorker' in navigator) {
 
 refreshConnStatus();
 renderApprovals();
+// 未ログインでも公開設定（未ログイン使用の可否）と強制LLM状態を表示する。
+refreshServerPublicState().catch(() => {});
 if (store.token) {
   startPolling();
   refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));

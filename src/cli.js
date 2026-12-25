@@ -4,7 +4,13 @@
 import readline from 'node:readline';
 import path from 'node:path';
 import fs from 'node:fs';
-import { loadConfig, saveTask, loadTasks, configPath, contextArchivePath } from './config.js';
+import {
+  loadConfig, saveTask, loadTasks, configPath, contextArchivePath, forcedLlmCachePath,
+} from './config.js';
+import { activeServer } from './servers.js';
+import {
+  resolveEffectiveLlm, readForcedLlmCache, writeForcedLlmCache,
+} from './forced-llm.js';
 import {
   contextUsage, compactMessages, appendContextArchive, formatCompactionReport,
 } from './context.js';
@@ -242,11 +248,33 @@ if (subcommand === 'notify-test') {
   process.exit(results.some((r) => r.ok) ? 0 : 2);
 }
 const workspace = opts.workspace || config.workspace || process.cwd();
-const llm = {
+let llm = {
   baseUrl: opts.baseUrl || config.llm.baseUrl,
   apiKey: opts.apiKey || config.llm.apiKey,
   model: opts.model || config.llm.model,
 };
+// admin強制LLM（v0.29）: 選択中サーバーから強制設定を取得し、あれば
+// CLI引数（--model/--base-url/--api-key）より優先して上書きする。
+// トークンが無くても取得を試みる（allowGuestUse=true のサーバーでは
+// 未認証でも取得できる。401等で失敗すればキャッシュ／ローカルへ戻る）。
+// /compact・review・queue-run・通常実行はすべてこの llm を使う。
+// LLMを使わない google-* と使い方表示のみの場合は取得しない。
+const needsLlm = !subcommand?.startsWith('google-')
+  && Boolean(opts.instruction || subcommand === 'queue-run' || subcommand === 'review');
+if (needsLlm) {
+  const server = activeServer(config.servers);
+  const resolved = await resolveEffectiveLlm({
+    localLlm: llm,
+    server,
+    cache: readForcedLlmCache(forcedLlmCachePath()),
+    saveCache: (entry) => writeForcedLlmCache(forcedLlmCachePath(), entry),
+    timeoutMs: 5000,
+  });
+  llm = resolved.llm;
+  // source と notice を表示する（apiKeyは表示しない）。
+  console.log(`LLM設定: ${resolved.source}（モデル: ${llm.model || '未設定'}）`);
+  if (resolved.notice) console.log(resolved.notice);
+}
 // /compact: 保存済みタスク履歴を会話履歴として手動圧縮する。
 if (opts.instruction.trim() === '/compact') {
   if (!llm.model) { console.error('モデル名が必要です（--model か設定ファイル）'); process.exit(1); }
@@ -345,7 +373,8 @@ if (subcommand === 'google-sheet-read') {
   process.exit(0);
 }
 if (subcommand === 'review') {
-  const diff = await getDiff(workspace);
+  const diffResult = await getDiff(workspace);
+  const diff = typeof diffResult === 'string' ? diffResult : (diffResult?.diff || '');
   if (!diff.trim()) { console.log('diffがありません'); process.exit(0); }
   const result = await reviewDiff({ diff, llm: llm.model ? llm : null });
   console.log(formatReview(result));

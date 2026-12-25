@@ -178,3 +178,87 @@ test('プッシュ通知セットアップ導線の進捗', () => {
   assert.equal(done.complete, true);
   assert.equal(done.percent, 100);
 });
+
+// ---- admin強制LLM / ゲスト使用 / アカウント作成フォーム (v0.29) ----
+
+test('settingsToForm: 強制LLM・ゲスト使用、APIキーは再表示しない', () => {
+  const form = settingsToForm({
+    allowGuestUse: true,
+    llmForceEnabled: true,
+    llmBaseUrl: 'https://llm.example.com/v1',
+    llmModel: 'model-x',
+    llmApiKey: 'should-not-echo',
+    hasLlmApiKey: true,
+  });
+  assert.equal(form.allowGuestUse, true);
+  assert.equal(form.llmForceEnabled, true);
+  assert.equal(form.llmBaseUrl, 'https://llm.example.com/v1');
+  assert.equal(form.llmModel, 'model-x');
+  assert.equal(form.llmApiKey, '');
+  assert.equal(form.hasLlmApiKey, true);
+
+  const empty = settingsToForm({});
+  assert.equal(empty.allowGuestUse, false);
+  assert.equal(empty.llmForceEnabled, false);
+  assert.equal(empty.llmBaseUrl, '');
+  assert.equal(empty.llmModel, '');
+  assert.equal(empty.llmApiKey, '');
+  assert.equal(empty.hasLlmApiKey, false);
+});
+
+test('formToSettingsPayload: 強制LLM・ゲスト使用、APIキーは入力時のみ、URL検証', () => {
+  const payload = formToSettingsPayload({
+    allowGuestUse: true,
+    llmForceEnabled: true,
+    llmBaseUrl: '  https://llm.example.com/v1///  ',
+    llmModel: '  model-x  ',
+    llmApiKey: '',
+  });
+  assert.equal(payload.allowGuestUse, true);
+  assert.equal(payload.llmForceEnabled, true);
+  assert.equal(payload.llmBaseUrl, 'https://llm.example.com/v1');
+  assert.equal(payload.llmModel, 'model-x');
+  assert.equal('llmApiKey' in payload, false);
+
+  const withKey = formToSettingsPayload({
+    llmForceEnabled: false,
+    llmBaseUrl: '',
+    llmModel: '',
+    llmApiKey: '  dummy-key  ',
+  });
+  assert.equal(withKey.llmForceEnabled, false);
+  assert.equal(withKey.llmBaseUrl, ''); // 空は許容
+  assert.equal(withKey.llmApiKey, 'dummy-key');
+
+  assert.throws(
+    () => formToSettingsPayload({ llmBaseUrl: 'ftp://llm.example.com' }),
+    /ベースURL/,
+  );
+  assert.throws(
+    () => formToSettingsPayload({ llmBaseUrl: 'not-a-url' }),
+    /ベースURL/,
+  );
+  assert.throws(
+    () => formToSettingsPayload({ llmModel: 'x'.repeat(201) }),
+    /200文字/,
+  );
+});
+
+test('userCreateFormToPayload: 検証つき変換', async () => {
+  const { userCreateFormToPayload } = await import('../web/admin.js');
+  assert.deepEqual(
+    userCreateFormToPayload({ username: '  new-user  ', password: 'password-456' }),
+    { username: 'new-user', password: 'password-456', role: 'normal' },
+  );
+  assert.deepEqual(
+    userCreateFormToPayload({ username: 'boss', password: 'password-456', role: 'admin' }),
+    { username: 'boss', password: 'password-456', role: 'admin' },
+  );
+  assert.throws(() => userCreateFormToPayload({ username: ' ', password: 'password-456' }), /ユーザー名/);
+  assert.throws(() => userCreateFormToPayload({ username: 'a', password: 'short' }), /8文字/);
+  assert.throws(() => userCreateFormToPayload({ username: 'a' }), /8文字/);
+  assert.throws(
+    () => userCreateFormToPayload({ username: 'a', password: 'password-456', role: 'root' }),
+    /ロール/,
+  );
+});

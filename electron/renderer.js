@@ -8,6 +8,7 @@ const CATEGORIES = {
   'git-push': 'git push', unknown: '未分類',
 };
 let config = null;
+let forcedLlmStatus = null; // admin強制LLMの状態（apiKeyは含まれない）
 let running = false;
 let chatHistory = []; // 会話履歴（圧縮対象）。直近分は原文保持される
 let compacting = false;
@@ -160,11 +161,149 @@ function renderPerms() {
     </select>`).join('');
 }
 
+// ---- 接続先サーバーとLLM強制適用 ----
+// トークンと強制LLMのapiKeyはmain側だけが持ち、ここには状態だけが来る。
+
+function activeServerOf(state) {
+  const servers = state?.servers?.servers || [];
+  return servers.find((s) => s.id === state.servers.activeServerId) || servers[0] || null;
+}
+
+// 強制中はLLM欄を読み取り専用にして強制値を表示する（apiKeyは表示しない）。
+// 解除されたらローカル設定の値を戻して編集可能にする。
+function applyForcedLlmToForm() {
+  const forced = Boolean(forcedLlmStatus?.forced);
+  for (const id of ['baseUrl', 'model', 'apiKey']) $(id).readOnly = forced;
+  if (forced) {
+    $('baseUrl').value = forcedLlmStatus.baseUrl || '';
+    $('model').value = forcedLlmStatus.model || '';
+    $('apiKey').value = '';
+    $('apiKey').placeholder = 'admin設定により固定（表示しません）';
+  } else if (config?.llm) {
+    $('baseUrl').value = config.llm.baseUrl || '';
+    $('model').value = config.llm.model || '';
+    $('apiKey').value = config.llm.apiKey || '';
+    $('apiKey').placeholder = '';
+  }
+}
+
+function renderServerState(state) {
+  if (!state) return;
+  if (state.servers) config.servers = state.servers;
+  const server = activeServerOf(state);
+  if (server) {
+    $('serverSelect').innerHTML = state.servers.servers
+      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}（${escapeHtml(s.url)}）</option>`)
+      .join('');
+    $('serverSelect').value = server.id;
+    $('serverName').value = server.name;
+    $('serverUrl').value = server.url;
+    $('serverUsername').value = server.username || '';
+    $('serverLoginStatus').textContent = server.hasToken
+      ? `ログイン中: ${server.username || ''}（${server.name}）${server.hasDeviceId ? ' / この端末は登録済み' : ''}`
+      : '未ログイン（タスク実行はできます）';
+  }
+  const pub = state.serverPublicSettings;
+  if (pub) {
+    $('guestUseStatus').textContent = !pub.reachable
+      ? '接続先サーバーに到達できませんでした（未ログイン使用の可否は不明です）'
+      : pub.allowGuestUse === null
+        ? '未ログイン使用の可否を取得できませんでした（サーバーが未対応の可能性があります）'
+        : pub.allowGuestUse
+          ? '未ログイン使用: 可（未ログインでもadminのLLM強制設定が適用されます）'
+          : '未ログイン使用: 不可（LLM強制設定の取得にはログインが必要です。タスク実行自体は未ログインでもできます）';
+  }
+  if (state.forcedLlmStatus) {
+    forcedLlmStatus = state.forcedLlmStatus;
+    $('forcedLlmStatus').textContent = forcedLlmStatus.forced
+      ? `LLM強制適用中: ${forcedLlmStatus.baseUrl} / ${forcedLlmStatus.model}（admin設定により固定）`
+        + (forcedLlmStatus.notice ? ` ${forcedLlmStatus.notice}` : '')
+      : (forcedLlmStatus.notice
+        || 'LLM強制適用: なし（下のローカル設定を使用します）');
+    applyForcedLlmToForm();
+  }
+}
+
+async function serverAction(statusId, fn, doneMessage) {
+  try {
+    const state = await fn();
+    renderServerState(state);
+    if (doneMessage) $(statusId).textContent = doneMessage(state);
+    return state;
+  } catch (err) {
+    $(statusId).textContent = `失敗: ${err.message}`;
+    addMsg(`サーバー操作に失敗しました: ${err.message}`, 'sys');
+    return null;
+  }
+}
+
+$('serverSelect').onchange = () => serverAction('serverStatus',
+  () => window.kinomi.selectServer($('serverSelect').value),
+  () => `「${activeServerOf({ servers: config.servers })?.name || ''}」に切り替え、強制設定を取り直しました`);
+$('serverAdd').onclick = () => serverAction('serverStatus',
+  () => window.kinomi.addServer({ name: $('serverName').value, url: $('serverUrl').value }),
+  () => 'サーバーを追加して選択しました');
+$('serverSave').onclick = () => serverAction('serverStatus',
+  () => window.kinomi.updateServer(config.servers?.activeServerId, {
+    name: $('serverName').value, url: $('serverUrl').value,
+  }),
+  () => 'サーバー情報を保存しました（URL変更時は旧ログイン状態が消去されます）');
+$('serverRemove').onclick = () => {
+  const server = activeServerOf({ servers: config.servers });
+  if (!server) return;
+  if (!window.confirm(`サーバー「${server.name}」（${server.url}）を削除しますか？`
+    + 'このサーバー用のログイン状態も消えます。')) return;
+  serverAction('serverStatus',
+    () => window.kinomi.removeServer(server.id),
+    () => `「${server.name}」を削除しました`);
+};
+$('serverTest').onclick = async () => {
+  $('serverStatus').textContent = '接続テスト中…';
+  try {
+    const result = await window.kinomi.testServer($('serverUrl').value);
+    $('serverStatus').textContent = result.message;
+  } catch (err) {
+    $('serverStatus').textContent = `接続テスト失敗: ${err.message}`;
+  }
+};
+$('serverLogin').onclick = async () => {
+  const username = $('serverUsername').value.trim();
+  try {
+    const state = await window.kinomi.loginServer(username, $('serverPassword').value);
+    renderServerState(state);
+    $('serverLoginStatus').textContent = `ログインしました: ${state.user?.username || username}`;
+    addMsg(`サーバーにログインしました: ${state.user?.username || username}`, 'sys');
+  } catch (err) {
+    $('serverLoginStatus').textContent = `ログイン失敗: ${err.message}`;
+  } finally {
+    $('serverPassword').value = '';
+  }
+};
+$('serverLogout').onclick = () => serverAction('serverLoginStatus',
+  () => window.kinomi.logoutServer(),
+  () => 'ログアウトしました（このサーバーのログイン状態だけを消去しました）');
+$('serverRegisterDevice').onclick = () => serverAction('serverLoginStatus',
+  () => window.kinomi.registerDevice(),
+  (state) => `この端末を登録しました${state.deviceId ? ` (id: ${state.deviceId})` : ''}`);
+$('aboutLink').onclick = (event) => {
+  event.preventDefault();
+  window.kinomi.openAbout().catch((err) => addMsg(`製作者情報を開けませんでした: ${err.message}`, 'sys'));
+};
+// キャッシュfallback等のnoticeをログへ表示する。
+window.kinomi.onForcedLlmNotice((notice) => {
+  if (notice?.notice) addMsg(notice.notice, 'sys');
+});
+
 async function init() {
   config = await window.kinomi.getConfig();
   $('baseUrl').value = config.llm.baseUrl;
   $('model').value = config.llm.model;
   $('apiKey').value = config.llm.apiKey;
+  renderServerState({
+    servers: config.servers,
+    forcedLlmStatus: config.forcedLlmStatus,
+    serverPublicSettings: config.serverPublicSettings,
+  });
   $('workspace').value = config.workspace;
   $('whitelist').value = config.permissions.whitelist.join(', ');
   $('blacklist').value = config.permissions.blacklist.join(', ');
@@ -197,7 +336,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.28。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.29。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -217,7 +356,10 @@ function syncJapaneseToneEnabled() {
 $('answerLanguage').onchange = syncJapaneseToneEnabled;
 
 async function saveConfigFromForm(showMessage = true) {
-  config.llm = { baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim(), apiKey: $('apiKey').value };
+  // LLM強制中は欄が強制値の表示専用なので、ローカル設定へ書き戻さない。
+  if (!forcedLlmStatus?.forced) {
+    config.llm = { baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim(), apiKey: $('apiKey').value };
+  }
   config.workspace = $('workspace').value.trim();
   document.querySelectorAll('#perms select').forEach((sel) => {
     config.permissions.categories[sel.dataset.cat] = sel.value;

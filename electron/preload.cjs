@@ -3,6 +3,20 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('kinomi', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
+  // 接続先サーバー管理。トークンと強制LLMのapiKeyはmain側だけが持ち、
+  // rendererへは hasToken 等の状態だけが返る。
+  listServers: () => ipcRenderer.invoke('servers:list'),
+  addServer: (input) => ipcRenderer.invoke('servers:add', input),
+  updateServer: (id, input) => ipcRenderer.invoke('servers:update', { id, ...(input || {}) }),
+  removeServer: (id) => ipcRenderer.invoke('servers:remove', id),
+  selectServer: (id) => ipcRenderer.invoke('servers:select', id),
+  testServer: (url) => ipcRenderer.invoke('servers:test', url),
+  loginServer: (username, password) => ipcRenderer.invoke('servers:login', { username, password }),
+  logoutServer: () => ipcRenderer.invoke('servers:logout'),
+  registerDevice: () => ipcRenderer.invoke('servers:register-device'),
+  refreshForcedLlm: () => ipcRenderer.invoke('servers:refresh-forced-llm'),
+  openAbout: () => ipcRenderer.invoke('about:open'),
+  onForcedLlmNotice: (cb) => ipcRenderer.on('forced-llm:notice', (_e, notice) => cb(notice)),
   listTasks: () => ipcRenderer.invoke('tasks:list'),
   listReminders: () => ipcRenderer.invoke('reminders:list'),
   addReminder: (text) => ipcRenderer.invoke('reminders:add', text),

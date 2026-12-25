@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>製作者情報 — ときえのき | Kinomi</title>
+<meta name="description" content="Kinomiの製作者、ときえのき（エノキ電気 代表 / 個人開発者・ボカロP）の紹介ページ。個人開発とボカロP活動、各種リンク、寄付のご案内を掲載しています。">
+<link rel="canonical" href="https://kinomi.enoki.xyz/about.html">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff9f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17101f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kinomi">
+<meta property="og:type" content="profile">
+<meta property="og:site_name" content="Kinomi">
+<meta property="og:title" content="製作者情報 — ときえのき | Kinomi">
+<meta property="og:description" content="Kinomiの製作者、ときえのき（エノキ電気 代表 / 個人開発者・ボカロP）の紹介ページ。">
+<meta property="og:url" content="https://kinomi.enoki.xyz/about.html">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:image" content="https://kinomi.enoki.xyz/ogp.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kinomi — 自宅で動くAIエージェント">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://kinomi.enoki.xyz/ogp.png">
+<meta name="twitter:title" content="製作者情報 — ときえのき | Kinomi">
+<meta name="twitter:description" content="Kinomiの製作者、ときえのき（エノキ電気 代表 / 個人開発者・ボカロP）の紹介ページ。">
+<script>
+// テーマ手動切替の保存値を描画前に反映する(OS設定より優先)
+try{var kinomiTheme=localStorage.getItem('kinomi.theme');
+if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.theme=kinomiTheme;}catch(e){}
+</script>
+<link rel="stylesheet" href="landing.css">
+<style>
+/* 製作者情報ページ固有の配置。色はlanding.cssのテーマ変数だけを使う */
+.about-hero{padding:56px 0 8px}
+.about-hero .catch{display:inline-block;color:var(--accent-strong);background:var(--accent-soft);
+  border:1px solid var(--accent);border-radius:999px;padding:4px 16px;font-size:14px;font-weight:600}
+.about-hero h1{font-size:clamp(30px,6vw,44px);line-height:1.35;margin:20px 0 8px}
+.about-hero .title{color:var(--muted);font-size:17px;margin:0 0 16px}
+.about-hero p.lead{color:var(--muted);font-size:16px;max-width:680px;margin:0}
+.link-list{list-style:none;padding:0;margin:0;display:grid;gap:12px}
+.link-list a{display:block;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:16px 20px;color:var(--text);text-decoration:none}
+.link-list a:hover{border-color:var(--accent)}
+.link-list .name{display:block;font-weight:700}
+.link-list .desc{display:block;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.activity-list{margin:0;padding-left:1.4em;color:var(--muted)}
+.activity-list li{margin-bottom:8px}
+.activity-list strong{color:var(--text)}
+.donation{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px 24px}
+.donation h2{margin-top:0}
+.donation p{color:var(--muted);margin:0 0 14px}
+.donation p:last-child{margin-bottom:0}
+.back-links{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 56px}
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "ProfilePage",
+  "url": "https://kinomi.enoki.xyz/about.html",
+  "inLanguage": "ja",
+  "mainEntity": {
+    "@type": "Person",
+    "name": "ときえのき",
+    "jobTitle": "エノキ電気 代表 / 個人開発者・ボカロP",
+    "url": "https://enoki.xyz",
+    "email": "info@enoki.xyz",
+    "sameAs": [
+      "https://enoki.xyz",
+      "https://github.com/jikantoki",
+      "https://x.com/jikantoki"
+    ]
+  }
+}
+</script>
+</head>
+<body>
+<header class="site">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="/icons/icon-192.png" alt="" width="32" height="32">Kinomi</a>
+    <nav class="site" aria-label="サイト内">
+      <a href="./">紹介ページ</a>
+      <a href="about.html" aria-current="page">製作者情報</a>
+      <button class="theme-toggle" type="button">テーマ切替</button>
+      <a class="btn primary" href="app.html">チャットを開く</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section class="about-hero" aria-label="製作者紹介">
+      <span class="catch">製作者情報</span>
+      <h1>ときえのき</h1>
+      <p class="title">エノキ電気 代表 / 個人開発者・ボカロP</p>
+      <p class="lead">
+        Kinomiの製作者です。個人開発としてソフトウェアやゲームを作りながら、
+        ボカロP「ときえのき（刻夏P）」として音楽制作も行っています。
+      </p>
+    </section>
+
+    <section aria-label="活動">
+      <h2>活動</h2>
+      <p class="sub">個人開発と音楽制作を中心に活動しています。</p>
+      <div class="grid">
+        <article class="card">
+          <h3>個人開発</h3>
+          <ul class="activity-list">
+            <li><strong>Kinomi</strong> — 自宅のLLMで動くAIエージェント</li>
+            <li><strong>Shutoko Drive</strong> — 東京を走る3Dドライブゲーム</li>
+            <li><strong>Motivnavi OS</strong> — 自作OS</li>
+            <li><strong>Nomad Pulse</strong> — 位置情報の記録・共有アプリ</li>
+            <li>その他、各種ソフトウェア・ツールの開発</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>ボカロP</h3>
+          <p>ボカロP「ときえのき（刻夏P）」として、ボーカロイド楽曲の制作・発表を行っています。</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-label="リンクと連絡先">
+      <h2>リンク・連絡先</h2>
+      <p class="sub">公式サイトや各種アカウントはこちらです。</p>
+      <ul class="link-list">
+        <li>
+          <a href="https://enoki.xyz">
+            <span class="name">公式サイト（enoki.xyz）</span>
+            <span class="desc">https://enoki.xyz</span>
+          </a>
+        </li>
+        <li>
+          <a href="https://github.com/jikantoki">
+            <span class="name">GitHub</span>
+            <span class="desc">https://github.com/jikantoki</span>
+          </a>
+        </li>
+        <li>
+          <a href="https://x.com/jikantoki">
+            <span class="name">X（@jikantoki）</span>
+            <span class="desc">https://x.com/jikantoki</span>
+          </a>
+        </li>
+        <li>
+          <a href="mailto:info@enoki.xyz">
+            <span class="name">メール（info@enoki.xyz）</span>
+            <span class="desc">info@enoki.xyz</span>
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <section aria-label="寄付のご案内">
+      <div class="donation">
+        <h2>寄付のご案内</h2>
+        <p>
+          エノキ電気は寄付によってプロジェクトを維持しています。皆様からの寄付をお待ちしております。
+          Twitter（@jikantoki）のDMもしくは
+          <a href="mailto:info@enoki.xyz">info@enoki.xyz</a>
+          宛にAmazonギフトカードまたはPayPayを送って頂けますと大変励みになります。
+        </p>
+        <p>
+          寄付は任意です。寄付の有無にかかわらず、特典や優遇をお約束するものではありません。
+          無理のない範囲で応援いただけますと幸いです。
+        </p>
+      </div>
+    </section>
+
+    <div class="back-links">
+      <a class="btn primary" href="app.html">アプリ画面へ</a>
+      <a class="btn" href="./">紹介ページへ戻る</a>
+    </div>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>Kinomi — 自宅で動くAIエージェント（エノキ電気 / ENOKI ELECTRONICS）</span>
+    <nav aria-label="フッター">
+      <a href="./">紹介ページ</a>
+      <a href="app.html">チャット</a>
+      <a href="about.html">製作者情報</a>
+      <a href="https://github.com/jikantoki/kinomi">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+// PWA: Service Worker登録 (アプリシェルのキャッシュとWeb Push受信を兼ねる)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* 登録失敗でも通常表示は続行 */ });
+  });
+}
+</script>
+<script>
+// テーマ切替: 現在の実効テーマと逆を保存して適用する
+(function(){
+  var btn=document.querySelector('.theme-toggle'); if(!btn) return;
+  function effective(){
+    var t=document.documentElement.dataset.theme;
+    if(t==='light'||t==='dark') return t;
+    return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  }
+  function label(){ btn.textContent = effective()==='dark' ? 'ライトテーマ' : 'ダークテーマ'; }
+  btn.addEventListener('click',function(){
+    var next = effective()==='dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try{localStorage.setItem('kinomi.theme',next);}catch(e){}
+    label();
+  });
+  label();
+})();
+</script>
+</body>
+</html>

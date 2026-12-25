@@ -37,6 +37,13 @@ export const NUMERIC_SETTINGS = [
 export function settingsToForm(settings = {}) {
   const form = {
     allowSignup: Boolean(settings.allowSignup),
+    allowGuestUse: Boolean(settings.allowGuestUse),
+    // admin強制LLM設定。APIキーは再表示しない (保存済みフラグだけ)
+    llmForceEnabled: Boolean(settings.llmForceEnabled),
+    llmBaseUrl: String(settings.llmBaseUrl || ''),
+    llmModel: String(settings.llmModel || ''),
+    llmApiKey: '',
+    hasLlmApiKey: Boolean(settings.hasLlmApiKey),
     googleClientId: String(settings.googleClientId || ''),
     googleClientSecret: '',
     hasGoogleClientSecret: Boolean(settings.hasGoogleClientSecret),
@@ -51,6 +58,23 @@ export function settingsToForm(settings = {}) {
     form[key] = Number.isFinite(n) ? String(n) : '';
   }
   return form;
+}
+
+// LLMベースURLの検証・正規化。空文字は許容し、http/https URLのみ受け付ける。
+// 末尾スラッシュは除いて返す。不正なら Error。
+export function normalizeLlmBaseUrl(value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error('LLMのベースURLは http:// または https:// で始まるURLで入力してください');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('LLMのベースURLは http:// または https:// で始まるURLで入力してください');
+  }
+  return trimmed.replace(/\/+$/, '');
 }
 
 // フォーム値を PUT /api/admin/settings のペイロードに変換する。
@@ -81,7 +105,45 @@ export function formToSettingsPayload(form = {}) {
   }
   const vapidSecret = String(form.vapidPrivateKey || '').trim();
   if (vapidSecret) payload.vapidPrivateKey = vapidSecret;
+  // 未ログイン使用の許可 (フォームに項目があるときだけ送る)
+  if (form.allowGuestUse !== undefined) {
+    payload.allowGuestUse = Boolean(form.allowGuestUse);
+  }
+  // admin強制LLM設定。APIキーは入力時のみ送る (空欄なら既存値を維持)
+  if (form.llmForceEnabled !== undefined) {
+    payload.llmForceEnabled = Boolean(form.llmForceEnabled);
+  }
+  if (form.llmBaseUrl !== undefined) {
+    payload.llmBaseUrl = normalizeLlmBaseUrl(form.llmBaseUrl);
+  }
+  if (form.llmModel !== undefined) {
+    const model = String(form.llmModel || '').trim();
+    if (model.length > 200) {
+      throw new Error('LLMモデル名は200文字以内で入力してください');
+    }
+    payload.llmModel = model;
+  }
+  const llmSecret = String(form.llmApiKey || '').trim();
+  if (llmSecret) payload.llmApiKey = llmSecret;
   return payload;
+}
+
+// 新規アカウント作成フォーム -> POST /api/admin/users ペイロード。
+// username必須、パスワードは8文字以上 (自己登録と同じ基準)、
+// roleは admin / normal のみ (未指定は normal)。不正なら Error。
+export function userCreateFormToPayload(form = {}) {
+  const username = String(form.username || '').trim();
+  if (!username) throw new Error('ユーザー名を入力してください');
+  const password = String(form.password || '');
+  if (password.length < 8) {
+    throw new Error('パスワードは8文字以上で入力してください');
+  }
+  const role = form.role === undefined || form.role === null || form.role === ''
+    ? 'normal' : form.role;
+  if (!isValidRole(role)) {
+    throw new Error('ロールは admin か normal を選んでください');
+  }
+  return { username, password, role };
 }
 
 // ---- プッシュ通知セットアップ ウィザード (v0.18) ----
@@ -262,6 +324,7 @@ if (typeof window !== 'undefined') {
   window.KinomiAdmin = {
     ROLES, isAdmin, canShowAdmin, roleLabel, isValidRole,
     NUMERIC_SETTINGS, settingsToForm, formToSettingsPayload,
+    normalizeLlmBaseUrl, userCreateFormToPayload,
     GOOGLE_SETUP_STEPS, wizardProgress, sortUsers,
     PUSH_SETUP_STEPS, pushWizardProgress,
     formatTokenCount, tokenUsageSummary, tokenLimitFormToPayload, sortUsersByTokenUsage,

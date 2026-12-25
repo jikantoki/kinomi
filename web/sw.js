@@ -6,11 +6,13 @@
 // - 更新時は新版優先: ネットワークを先に試し、成功したらキャッシュを更新、
 //   オフライン時のみキャッシュへフォールバックする (network-first)
 
-const CACHE_NAME = 'kinomi-shell-v1';
+const CACHE_NAME = 'kinomi-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/app.html',
+  '/about.html',
+  '/servers.js',
   '/landing.css',
   '/app.js',
   '/admin.js',

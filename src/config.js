@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
 import { normalizeLanguage, normalizeJapaneseTone } from './language.js';
 import { DEFAULT_CONTEXT_SETTINGS, normalizeContextSettings } from './context.js';
+import { normalizeServerRegistry } from './servers.js';
 
 export const DEFAULT_CONFIG = {
   llm: {
@@ -12,6 +13,8 @@ export const DEFAULT_CONFIG = {
     model: '',
   },
   workspace: '',
+  // アカウントサーバー登録簿（複数サーバー選択）。空なら既定候補が入る。
+  servers: normalizeServerRegistry(null),
   // 回答言語（ユーザー毎）。'ja'|'en'|'zh'|'ko'|'auto'。autoは翻訳チェックなし。
   language: 'ja',
   // 日本語の口調。'keigo'（敬語、既定）|'tame'（タメ口）|'kansai'（関西弁）。
@@ -56,10 +59,22 @@ export function configPath() {
 export function loadConfig(file = configPath()) {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // 旧単一サーバー設定（server オブジェクト / serverUrl 等）があれば引き継ぐ。
+    const legacyServer = (raw.server && typeof raw.server === 'object')
+      ? raw.server
+      : (raw.serverUrl
+        ? {
+          url: raw.serverUrl,
+          token: raw.serverToken || '',
+          deviceId: raw.deviceId || '',
+          username: raw.username || '',
+        }
+        : {});
     return {
       ...DEFAULT_CONFIG,
       ...raw,
       llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
+      servers: normalizeServerRegistry(raw.servers, legacyServer),
       weeklyTokenLimit: normalizeWeeklyTokenLimit(raw.weeklyTokenLimit),
       language: normalizeLanguage(raw.language),
       japaneseTone: normalizeJapaneseTone(raw.japaneseTone),
@@ -87,6 +102,10 @@ export function loadConfig(file = configPath()) {
 export function saveConfig(config, file = configPath()) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(config, null, 2));
+}
+
+export function forcedLlmCachePath(file = configPath()) {
+  return path.join(path.dirname(file), 'forced-llm-cache.json');
 }
 
 export function tokenUsagePath() {

@@ -11,6 +11,7 @@
 //   POST /api/knowhow                    { title, body, tags, scope }
 //   GET  /api/knowhow                    -> [{ id, title, body, tags, ... }]
 //   GET  /api/knowhow/:id
+//   GET  /api/me/llm-settings[?secret=0] -> admin強制LLM設定
 //
 // レスポンスが { data: ... } でラップされていても、そのまま返っていても読める。
 
@@ -344,6 +345,17 @@ export function createRemoteClient({
       if (version !== undefined && version !== null) body.version = version;
       if (updatedAt) body.updatedAt = updatedAt;
       return request('PUT', `/api/me/sync/${encodeURIComponent(kind)}`, { body });
+    },
+
+    /**
+     * admin強制LLM設定を取得する（v0.29）。
+     * secret=false の場合は ?secret=0 を付け、apiKeyを含まない形で取得する
+     * （表示・確認用）。既定（secret=true）は実行に使う完全な設定。
+     */
+    getForcedLlmSettings({ secret = true } = {}) {
+      return request('GET', '/api/me/llm-settings', {
+        query: secret === false ? { secret: '0' } : {},
+      });
     },
 
     /**
