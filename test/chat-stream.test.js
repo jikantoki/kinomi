@@ -238,7 +238,8 @@ test('Web UI: 生成中ローディング・逐次描画・エラー再送・デ
   assert.match(js, /data-stop-stream/);
   // 実行デバイス経路の状態表示
   assert.match(js, /送信済み・実行デバイス待ち（オフライン）/);
-  assert.match(js, /で実行中…/);
+  assert.match(js, /実行デバイス受信待ち/);
+  assert.match(js, /で\$\{escapeHtml\(stage\)\}…/);
   // router.js はPWAシェルにも含める
   assert.match(sw, /'\/router\.js'/);
 });

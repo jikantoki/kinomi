@@ -151,7 +151,10 @@ function renderContextUsage() {
 async function compactContext() {
   if (contextCompacting) return;
   const targetDeviceId = $('targetDevice').value || undefined;
-  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const compactTarget = (lastDevices || []).find((d) => d.id === targetDeviceId);
+  if (!targetDeviceId || compactTarget?.role !== 'execution') {
+    throw new Error('実行デバイスがありません。Browser/Androidは操作用で、圧縮を実行できません。Electron版Kinomiを実行デバイスとして登録してください');
+  }
   contextCompacting = true;
   $('compactContextBtn').disabled = true;
   try {
@@ -790,13 +793,71 @@ function showPanel(name) {
 let pendingStatuses = [];
 let streamAbort = null; // 生成停止用 AbortController
 
-function elapsedText(startedAt) {
-  const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+function elapsedText(startedAt, now = Date.now()) {
+  const sec = Math.max(0, Math.floor((now - startedAt) / 1000));
   return sec < 60 ? `${sec}秒` : `${Math.floor(sec / 60)}分${sec % 60}秒`;
 }
 
+// ---- 実行デバイス経路の状態可視化・滞留検知 ----
+const RELAY_STALL_MS = 2 * 60 * 1000;
+const RELAY_PHASE_LABELS = {
+  investigate: '調査', plan: '計画', implement: '実装', verify: '検証',
+  report: '納品', chat: '対話',
+};
+
+function deviceCanExecute(device) {
+  return device?.role === 'execution';
+}
+
+function relayIsStalled(item, now = Date.now()) {
+  return item?.kind === 'relay'
+    && ['waiting', 'running'].includes(item.state)
+    && now - (item.lastEventAt || item.startedAt || now) >= RELAY_STALL_MS;
+}
+
+function relayStageLabel(item, now = Date.now()) {
+  if (!item || item.kind !== 'relay') return '';
+  if (item.state === 'sending') return '送信中';
+  if (item.state === 'waiting') {
+    return item.online ? '実行デバイス受信待ち' : '実行デバイス待ち（オフライン）';
+  }
+  if (item.state === 'running') {
+    const phase = RELAY_PHASE_LABELS[item.phase] || item.phase;
+    return phase ? `実行中（${phase}）` : '実行中';
+  }
+  if (item.state === 'done') return '完了';
+  if (item.state === 'failed') return '失敗';
+  if (item.state === 'cancelled') return 'キャンセル済み';
+  return item.state || '状態不明';
+}
+
+function targetDeviceOptions(devices) {
+  const list = Array.isArray(devices) ? devices : [];
+  const executors = list.filter(deviceCanExecute);
+  if (executors.length) {
+    return executors.map((d) => ({
+      value: d.id,
+      label: `${d.name || d.id}${d.online ? '' : '（オフライン）'}`,
+      disabled: false,
+    }));
+  }
+  const operators = list.filter((d) => !deviceCanExecute(d));
+  return [{
+    value: '',
+    label: operators.length
+      ? '実行デバイスがありません（Browser/Androidは操作用）'
+      : '（実行デバイスなし）',
+    disabled: true,
+  }, ...operators.map((d) => ({
+    value: d.id,
+    label: `${d.name || d.id}（操作用・実行できません）`,
+    disabled: true,
+  }))];
+}
+
 function pendingHtml(item) {
-  const elapsed = `<span data-elapsed="${item.startedAt}">${elapsedText(item.startedAt)}</span>`;
+  const now = Date.now();
+  const elapsed = `<span data-elapsed="${item.startedAt}">${elapsedText(item.startedAt, now)}</span>`;
   if (item.kind === 'stream') {
     if (item.state === 'error') {
       return `<div class="msg assistant error-msg"><div class="bubble md">`
@@ -814,25 +875,56 @@ function pendingHtml(item) {
       + `<button type="button" class="stop-btn" data-stop-stream>生成を停止</button></div>`
       + `</div></div>`;
   }
-  // relay: 実行デバイス経路の状態。elapsed はHTML断片なので
-  // 状態文全体をエスケープせず、デバイス名だけエスケープして組み立てる
-  // （全体エスケープすると経過spanがタグのまま表示される不具合になる）。
+
   const device = escapeHtml(item.deviceName || '');
+  const stage = relayStageLabel(item, now);
+  const stalled = relayIsStalled(item, now);
+  const lastEventAt = item.lastEventAt || item.startedAt;
+  const lastElapsed = `<span data-elapsed="${lastEventAt}">${elapsedText(lastEventAt, now)}</span>`;
+  const stageIndex = item.state === 'sending' ? 0
+    : item.state === 'waiting' ? 1
+      : item.state === 'running' ? 2 : 3;
+  const stages = ['送信', '受信待ち', '実行中', item.state === 'failed' ? '失敗'
+    : item.state === 'cancelled' ? 'キャンセル' : '完了'];
+  const stageHtml = `<ol class="relay-stages" aria-label="実行段階">${stages.map((label, i) =>
+    `<li class="${i < stageIndex ? 'done' : i === stageIndex ? 'current' : ''}">${label}</li>`).join('')}</ol>`;
   let textHtml;
-  if (item.state === 'sending') textHtml = '送信中…';
-  else if (item.state === 'done') textHtml = `実行デバイスから完了通知を受けました（${elapsed}）`;
-  else if (item.state === 'failed') textHtml = `実行デバイスから失敗通知を受けました（${elapsed}）`;
-  else if (item.online) {
-    textHtml = `送信済み・実行デバイス「${device}」で実行中…（経過 ${elapsed}）`
+  if (item.state === 'sending') textHtml = `送信中…（経過 ${elapsed}）`;
+  else if (item.state === 'waiting') {
+    textHtml = item.online
+      ? `送信済み・実行デバイス「${device}」の受信待ち…（経過 ${elapsed}）`
+      : `送信済み・実行デバイス待ち（オフライン）: 「${device}」がオンラインになると実行されます（経過 ${elapsed}）`;
+  } else if (item.state === 'running') {
+    textHtml = `実行デバイス「${device}」で${escapeHtml(stage)}…（経過 ${elapsed}）`
       + '。承認が必要な操作は承認要求カードに出ます。';
-  } else {
-    textHtml = `送信済み・実行デバイス待ち（オフライン）: 「${device}」が`
-      + `オンラインになると実行されます（経過 ${elapsed}）。`;
-  }
-  return `<div class="msg assistant status-msg"><div class="bubble">`
-    + `${item.state === 'waiting' || item.state === 'sending'
-      ? '<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span> ' : ''}`
-    + `${textHtml}</div></div>`;
+  } else if (item.state === 'done') {
+    textHtml = `実行デバイスから完了通知を受けました（${elapsed}）`;
+  } else if (item.state === 'failed') {
+    textHtml = `実行デバイスから失敗通知を受けました（${elapsed}）`;
+  } else if (item.state === 'cancelled') {
+    textHtml = `この表示をキャンセルしました（${elapsed}）。`
+      + 'すでに実行デバイスが受け取っていた場合、そちらの処理自体は止まらないことがあります。';
+  } else textHtml = `${escapeHtml(stage)}（経過 ${elapsed}）`;
+
+  const active = ['sending', 'waiting', 'running'].includes(item.state);
+  const canRetry = stalled || ['failed', 'cancelled'].includes(item.state);
+  const canDirect = canRetry && forcedLlmConfigured === true && !item.hasAttachments;
+  const warning = stalled
+    ? '<p class="relay-stall-warning" role="alert">⚠ 応答がありません。'
+      + '実行デバイスがオフラインか、処理が止まっている可能性があります。</p>'
+    : '';
+  const actions = (active || canRetry)
+    ? `<div class="relay-actions">`
+      + (active ? `<button type="button" class="stop-btn" data-relay-cancel="${escapeHtml(item.id || '')}">キャンセル</button>` : '')
+      + (canRetry ? `<button type="button" class="retry-btn" data-relay-resend="${escapeHtml(item.id || '')}">再送する</button>` : '')
+      + (canDirect ? `<button type="button" class="retry-btn" data-relay-direct="${escapeHtml(item.id || '')}">LLMで直接生成</button>` : '')
+      + '</div>'
+    : '';
+  return `<div class="msg assistant status-msg${stalled ? ' stalled' : ''}"><div class="bubble">`
+    + `${active ? '<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span> ' : ''}`
+    + `${textHtml}${stageHtml}`
+    + `<div class="relay-last-event">直近イベント: ${escapeHtml(item.lastEventLabel || '送信開始')}`
+    + `（${lastElapsed}前）</div>${warning}${actions}</div></div>`;
 }
 
 function renderChat() {
@@ -854,10 +946,39 @@ function renderChat() {
 }
 
 // 経過秒数を1秒ごとに更新する（生成中・デバイス待ちの表示用）
+let lastRelayDeviceRefreshAt = 0;
 setInterval(() => {
   document.querySelectorAll('[data-elapsed]').forEach((el) => {
     el.textContent = elapsedText(Number(el.dataset.elapsed));
   });
+  let relayViewChanged = false;
+  for (const item of pendingStatuses) {
+    if (item.kind !== 'relay') continue;
+    const stalled = relayIsStalled(item);
+    if (Boolean(item.stallWarned) !== stalled) {
+      item.stallWarned = stalled;
+      relayViewChanged = true;
+    }
+  }
+  if (relayViewChanged) renderChat();
+  // 実行中表示のオンライン状態が古くならないよう、待ちがある間だけ定期更新する。
+  if (store.token && pendingStatuses.some((x) => x.kind === 'relay'
+    && ['waiting', 'running'].includes(x.state))
+    && Date.now() - lastRelayDeviceRefreshAt >= 30000) {
+    lastRelayDeviceRefreshAt = Date.now();
+    refreshDevices().then(() => {
+      let changed = false;
+      for (const item of pendingStatuses) {
+        if (item.kind !== 'relay' || !item.targetDeviceId) continue;
+        const device = (lastDevices || []).find((d) => d.id === item.targetDeviceId);
+        if (device && item.online !== Boolean(device.online)) {
+          item.online = Boolean(device.online);
+          changed = true;
+        }
+      }
+      if (changed) renderChat();
+    }).catch(() => {});
+  }
   const item = pendingStatuses.find((x) => x.kind === 'stream' && x.state !== 'error');
   const labelEl = $('streamingStatusLabel');
   if (item && labelEl) {
@@ -1009,11 +1130,13 @@ async function refreshDevices() {
         <div class="meta">id: ${escapeHtml(d.id)}</div>
       </li>`).join('')
     : '<li class="empty">デバイスがありません</li>';
-  const executors = list.filter((d) => d.role === 'execution');
-  const options = (executors.length ? executors : list);
-  $('targetDevice').innerHTML = options.length
-    ? options.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name || d.id)}${d.online ? '' : '（オフライン）'}</option>`).join('')
-    : '<option value="">（デバイスなし）</option>';
+  const previousTarget = $('targetDevice').value;
+  const options = targetDeviceOptions(list);
+  $('targetDevice').innerHTML = options.map((o) =>
+    `<option value="${escapeHtml(o.value)}"${o.disabled ? ' disabled' : ''}>${escapeHtml(o.label)}</option>`).join('');
+  if (options.some((o) => o.value === previousTarget && !o.disabled)) {
+    $('targetDevice').value = previousTarget;
+  }
 }
 
 // ---- ストリーミングチャット（雑談・質問はブラウザ単体で生成表示） ----
@@ -1112,15 +1235,107 @@ async function streamChat(instruction, messages) {
   }
 }
 
+function newRelayItem({ instruction, payload, target, hasAttachments }) {
+  const now = Date.now();
+  return {
+    id: `relay-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    kind: 'relay', state: 'sending', startedAt: now,
+    lastEventAt: now, lastEventLabel: '送信開始', stallWarned: false,
+    deviceName: target?.name || target?.id || '',
+    targetDeviceId: target?.id || '',
+    online: Boolean(target?.online), instruction, payload,
+    hasAttachments: Boolean(hasAttachments),
+  };
+}
+
+async function sendRelayPayload({ instruction, payload, target, hasAttachments, appendHistory = true }) {
+  if (!deviceCanExecute(target)) {
+    throw new Error('宛先は実行デバイスではありません。Browser/Androidは操作用で作業を実行できません。Electron版Kinomiを実行デバイスとして登録してください');
+  }
+  const item = newRelayItem({ instruction, payload, target, hasAttachments });
+  pendingStatuses.push(item);
+  if (appendHistory) {
+    saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
+  }
+  renderChat();
+  setStatus('taskStatus', '送信中…');
+  try {
+    const result = await api('POST', '/api/relay', {
+      toDeviceId: target.id,
+      type: 'task',
+      fromDeviceId: store.deviceId || undefined,
+      payload,
+    });
+    item.state = 'waiting';
+    item.messageId = result?.message?.id || '';
+    item.lastEventAt = Date.now();
+    item.lastEventLabel = 'サーバーへ送信済み・実行デバイス受信待ち';
+    renderChat();
+    setStatus('taskStatus', item.online
+      ? `送信しました・実行デバイス「${item.deviceName}」の受信待ち…`
+      : `送信しました・実行デバイス待ち（オフライン）: 「${item.deviceName}」がオンラインになると実行されます`,
+    'ok');
+    log(`タスク送信: ${instruction.slice(0, 60)}${hasAttachments ? '（画像添付）' : ''}`);
+    return item;
+  } catch (err) {
+    pendingStatuses = pendingStatuses.filter((x) => x !== item);
+    renderChat();
+    throw err;
+  }
+}
+
+function cancelRelay(item) {
+  if (!item || !['sending', 'waiting', 'running'].includes(item.state)) return;
+  item.state = 'cancelled';
+  item.lastEventAt = Date.now();
+  item.lastEventLabel = 'ユーザーが表示をキャンセル';
+  item.stallWarned = false;
+  renderChat();
+  setStatus('taskStatus', '実行待ち表示をキャンセルしました', 'err');
+  log(`タスク表示をキャンセル: ${item.instruction?.slice(0, 60) || item.id}`);
+}
+
+async function resendRelay(item) {
+  if (!item) return;
+  await refreshDevices().catch(() => {});
+  const executors = (lastDevices || []).filter(deviceCanExecute);
+  const target = executors.find((d) => d.id === item.targetDeviceId)
+    || executors.find((d) => d.online) || executors[0];
+  if (!target) {
+    throw new Error('実行デバイスがありません。Browser/Androidは操作用で作業を実行できません。Electron版Kinomiを実行デバイスとして登録してください');
+  }
+  const sent = await sendRelayPayload({
+    instruction: item.instruction,
+    payload: item.payload,
+    target,
+    hasAttachments: item.hasAttachments,
+    appendHistory: false,
+  });
+  pendingStatuses = pendingStatuses.filter((x) => x !== item);
+  renderChat();
+  return sent;
+}
+
+async function directGenerateRelay(item) {
+  if (!item || forcedLlmConfigured !== true) {
+    throw new Error('LLM直接生成が設定されていません');
+  }
+  pendingStatuses = pendingStatuses.filter((x) => x !== item);
+  renderChat();
+  const messages = chatHistory().slice(-20)
+    .filter((m) => m.role === 'user' || m.role === 'assistant');
+  if (!messages.some((m) => m.role === 'user' && m.content === item.instruction)) {
+    messages.push({ role: 'user', content: item.instruction });
+  }
+  await streamChat(item.instruction, messages);
+}
+
 async function sendTask() {
   const instruction = $('instruction').value.trim();
   if (!instruction) throw new Error('指示を入力してください');
   if (pendingStatuses.some((x) => x.kind === 'stream' && x.state !== 'error')) {
     throw new Error('生成中です。完了するか「生成を停止」してから送ってください');
   }
-  // 振り分けは既存router方針（決定的判定、迷えばworkflow）。
-  // 雑談・質問でadmin強制LLMが設定済みなら、実行デバイスを介さず
-  // ブラウザ単体でストリーミング生成する。
   const route = classifyInstruction(instruction, {
     hasAttachments: attachedImages.length > 0,
   });
@@ -1139,55 +1354,47 @@ async function sendTask() {
       await streamChat(instruction, messages);
       return;
     }
-    // 強制LLM未設定なら従来どおり実行デバイス経路（未設定案内もそこで出る）
   }
   await ensureLlmReadyForSend();
-  const targetDeviceId = $('targetDevice').value || undefined;
-  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
-  const target = (lastDevices || []).find((d) => d.id === targetDeviceId);
-  const deviceName = target?.name
-    || $('targetDevice').selectedOptions?.[0]?.textContent?.replace(/（オフライン）$/, '')
-    || targetDeviceId;
+  await refreshDevices().catch(() => {});
+  const executors = (lastDevices || []).filter(deviceCanExecute);
+  const selectedId = $('targetDevice').value || '';
+  const target = executors.find((d) => d.id === selectedId)
+    || executors.find((d) => d.online) || executors[0];
+  if (!target) {
+    // 実行能力のないBrowser/Androidへ積んで滞留させない。
+    // 文章生成で済む指示は、強制LLMで直接生成する導線へ回す。
+    if (forcedLlmConfigured === true && attachedImages.length === 0) {
+      const messages = [
+        ...chatHistory().slice(-20)
+          .filter((m) => m.role === 'user' || m.role === 'assistant'),
+        { role: 'user', content: instruction },
+      ];
+      saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
+      $('instruction').value = '';
+      setStatus('taskStatus',
+        '実行デバイスが無いため、LLMで直接生成します（ファイル操作やコマンド実行はできません）');
+      log('実行デバイスなし: LLM直接生成へ振り分け');
+      await streamChat(instruction, messages);
+      return;
+    }
+    throw new Error('実行デバイスがありません。Browser/Androidは操作用で作業を実行できません。Electron版Kinomiを実行デバイスとして登録してください');
+  }
   const lib = await loadMediaLib();
   const payload = {
     ...lib.buildTaskPayload(instruction, attachedImages),
     history: chatHistory(),
     contextSettings: saveContextSettings(),
   };
-  // サーバーの中継ペイロード上限（既定64KB）に当たる場合は送信前に明示する
   const check = lib.checkRelayPayload(payload);
   if (!check.ok) throw new Error(check.message);
-  const item = {
-    kind: 'relay', state: 'sending', startedAt: Date.now(),
-    deviceName, online: Boolean(target?.online), instruction,
-  };
-  pendingStatuses.push(item);
-  saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
-  renderChat();
-  setStatus('taskStatus', '送信中…');
-  try {
-    const result = await api('POST', '/api/relay', {
-      toDeviceId: targetDeviceId,
-      type: 'task',
-      fromDeviceId: store.deviceId || undefined,
-      payload,
-    });
-    item.state = 'waiting';
-    item.messageId = result?.message?.id || '';
-    renderChat();
-    setStatus('taskStatus', item.online
-      ? `送信しました・実行デバイス「${deviceName}」で実行中…`
-      : `送信しました・実行デバイス待ち（オフライン）: 「${deviceName}」がオンラインになると実行されます`,
-    'ok');
-    log(`タスク送信: ${instruction.slice(0, 60)}${attachedImages.length ? `（画像${attachedImages.length}枚添付）` : ''}`);
-    $('instruction').value = '';
-    attachedImages = [];
-    renderImageThumbs();
-  } catch (err) {
-    pendingStatuses = pendingStatuses.filter((x) => x !== item);
-    renderChat();
-    throw err;
-  }
+  await sendRelayPayload({
+    instruction, payload, target,
+    hasAttachments: attachedImages.length > 0,
+  });
+  $('instruction').value = '';
+  attachedImages = [];
+  renderImageThumbs();
 }
 
 // ---- 承認要求 ----
@@ -1246,6 +1453,15 @@ function addApproval(message) {
     expiresAt,
   });
   log(`承認要求を受信: ${id}`);
+  const relay = pendingStatuses.find((x) => x.kind === 'relay'
+    && ['waiting', 'running'].includes(x.state));
+  if (relay) {
+    relay.state = 'running';
+    relay.lastEventAt = Date.now();
+    relay.lastEventLabel = '承認要求を受信';
+    relay.stallWarned = false;
+    renderChat();
+  }
   renderApprovals();
   maybeRingAlarm('承認要求');
 }
@@ -1267,6 +1483,48 @@ async function respondApproval(id, decision) {
   }
 }
 
+function findRelayForEvent(message) {
+  const data = message.payload || message.data || {};
+  const ids = [data.relayMessageId, data.messageId, data.inReplyTo,
+    data.taskId, message.inReplyTo].filter(Boolean).map(String);
+  const active = pendingStatuses.filter((x) => x.kind === 'relay'
+    && ['waiting', 'running'].includes(x.state));
+  return active.find((x) => ids.includes(String(x.messageId || ''))
+    || ids.includes(String(x.id || ''))) || active[0] || null;
+}
+
+function applyRelayEvent(message, type) {
+  const data = message.payload || message.data || {};
+  const item = findRelayForEvent(message);
+  if (!item) return false;
+  const phase = data.phase || data.status?.phase || data.task?.phase || '';
+  const detail = data.message || data.summary || data.tool
+    || data.status?.message || data.task?.summary || '';
+  item.lastEventAt = Date.now();
+  item.stallWarned = false;
+  if (phase) item.phase = String(phase);
+  if (/task\.(completed)|queue\.completed/.test(type)) {
+    item.state = 'done';
+    item.lastEventLabel = detail ? `完了: ${detail}` : '完了通知を受信';
+  } else if (/task\.failed|queue\.failed/.test(type)) {
+    item.state = 'failed';
+    item.lastEventLabel = detail ? `失敗: ${detail}` : '失敗通知を受信';
+  } else {
+    item.state = 'running';
+    item.lastEventLabel = detail
+      ? `${RELAY_PHASE_LABELS[item.phase] || item.phase || '実行中'}: ${detail}`
+      : (type === 'task.started' ? '実行デバイスが受信・開始'
+        : `${RELAY_PHASE_LABELS[item.phase] || item.phase || '実行中'}の進捗を受信`);
+  }
+  renderChat();
+  setStatus('taskStatus',
+    item.state === 'done' ? 'タスク完了通知を受けました'
+      : item.state === 'failed' ? 'タスク失敗通知を受けました'
+        : `実行中: ${item.lastEventLabel}`,
+    item.state === 'failed' ? 'err' : item.state === 'done' ? 'ok' : '');
+  return true;
+}
+
 async function pollRelay() {
   if (!store.token) return;
   if (!store.deviceId) return;
@@ -1281,19 +1539,18 @@ async function pollRelay() {
     else if (type === 'approval.resolved' || type === 'approval-response') {
       const id = String(message.payload?.approvalId || message.data?.approvalId || '');
       if (approvals.delete(id)) renderApprovals();
+    } else if (type === 'task') {
+      // 操作用Browser/Androidには実行ハンドラが無い。宛先制限をすり抜けた
+      // 旧タスクを黙って捨てず、滞留原因として明示する。
+      log('警告: 実行能力のないこのデバイス宛のタスクを受信しました。実行デバイス宛に再送してください');
+      setStatus('taskStatus',
+        '実行能力のないこのデバイス宛のタスクを受信しました。実行デバイスを登録して再送してください',
+        'err');
     } else {
       log(`通知: ${message.title || type || JSON.stringify(message).slice(0, 80)}`);
-      if (/task\.(completed|failed)|queue\.completed/.test(type)) {
-        maybeRingAlarm(`タスク通知（${type}）`);
-        const waiting = pendingStatuses.find(
-          (x) => x.kind === 'relay' && x.state === 'waiting');
-        if (waiting) {
-          waiting.state = /failed/.test(type) ? 'failed' : 'done';
-          renderChat();
-          setStatus('taskStatus',
-            waiting.state === 'done' ? 'タスク完了通知を受けました' : 'タスク失敗通知を受けました',
-            waiting.state === 'done' ? 'ok' : 'err');
-        }
+      if (/task\.(started|progress|phase|tool|completed|failed)|queue\.(completed|failed)/.test(type)) {
+        if (/completed|failed/.test(type)) maybeRingAlarm(`タスク通知（${type}）`);
+        applyRelayEvent(message, type);
       }
     }
   }
@@ -1756,7 +2013,10 @@ async function sendLibraryItem(id) {
   const item = libItems.find((i) => String(i.id) === String(id));
   if (!item) throw new Error('項目が見つかりません。一覧を更新してください');
   const targetDeviceId = $('targetDevice').value || undefined;
-  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const target = (lastDevices || []).find((d) => d.id === targetDeviceId);
+  if (!targetDeviceId || !deviceCanExecute(target)) {
+    throw new Error('実行デバイスがありません。Browser/Androidは操作用で実行できません');
+  }
   await api('POST', '/api/relay', {
     toDeviceId: targetDeviceId,
     type: 'library-run',
@@ -1953,7 +2213,10 @@ async function requestScreenshot() {
     throw new Error('この端末が未登録です。応答を受け取るため「この端末を登録」を先に行ってください');
   }
   const targetDeviceId = $('targetDevice').value || undefined;
-  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  const target = (lastDevices || []).find((d) => d.id === targetDeviceId);
+  if (!targetDeviceId || !deviceCanExecute(target)) {
+    throw new Error('実行デバイスがありません。Browser/Androidは操作用で画面取得できません');
+  }
   if (screenshotTracker.pendingCount > 0) return; // 取得中は重ねて送らない
 
   const requestId = screenshotTracker.register(targetDeviceId);
@@ -2876,6 +3139,22 @@ $('chatMessages').addEventListener('click', async (e) => {
   if (e.target.closest?.('[data-retry-stream]')) {
     const item = pendingStatuses.find((x) => x.kind === 'stream' && x.state === 'error');
     if (item) streamChat(item.instruction, item.messages);
+    return;
+  }
+  const relayId = e.target.closest?.('[data-relay-cancel],[data-relay-resend],[data-relay-direct]');
+  if (relayId) {
+    const id = relayId.dataset.relayCancel || relayId.dataset.relayResend
+      || relayId.dataset.relayDirect;
+    const item = pendingStatuses.find((x) => x.kind === 'relay' && x.id === id);
+    if (!item) return;
+    try {
+      if (relayId.hasAttribute('data-relay-cancel')) cancelRelay(item);
+      else if (relayId.hasAttribute('data-relay-resend')) await resendRelay(item);
+      else await directGenerateRelay(item);
+    } catch (err) {
+      setStatus('taskStatus', err.message, 'err');
+      log(`タスク操作失敗: ${err.message}`);
+    }
   }
 });
 $('historyList').addEventListener('click', (e) => {

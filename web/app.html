@@ -173,6 +173,15 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   @keyframes stream-blink{50%{opacity:0}}
   .msg.status-msg .bubble{background:transparent;border:1px dashed var(--line);color:var(--muted);
     font-size:13.5px}
+  .msg.status-msg.stalled .bubble{border-color:var(--amber);color:var(--text)}
+  .relay-stages{display:flex;gap:6px;flex-wrap:wrap;list-style:none;margin:10px 0 6px;padding:0}
+  .relay-stages li{padding:3px 9px;border:1px solid var(--line);border-radius:999px;font-size:12px;opacity:.55}
+  .relay-stages li.done{opacity:.85}
+  .relay-stages li.current{opacity:1;border-color:var(--accent);color:var(--accent);font-weight:700}
+  .relay-last-event{font-size:12.5px;margin-top:4px}
+  .relay-stall-warning{margin:8px 0 0;color:var(--amber);font-weight:700}
+  .relay-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .relay-actions .retry-btn{margin-top:0}
   .msg.error-msg .bubble{background:var(--red-l);border:1px solid var(--danger);color:var(--text)}
 
   /* マークダウン表示（プロンプト・回答） */

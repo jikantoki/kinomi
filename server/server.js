@@ -1217,6 +1217,13 @@ export function createServer(options = {}) {
       const type = String(body.type ?? 'message');
       const target = db.devices.find((d) => d.id === toDeviceId && d.userId === auth.user.id);
       if (!target) throw new HttpError(404, 'not_found', '宛先デバイスが見つかりません');
+      // 操作用デバイス（Browser/Android）には実行ハンドラが無く、送ると
+      // オンライン表示のまま滞留する。実行系はサーバー側でも止める。
+      if (['task', 'library-run', 'screenshot-request'].includes(type)
+        && target.role !== 'execution') {
+        throw new HttpError(422, 'device_not_executable',
+          '宛先は実行デバイスではありません。Browser/Androidは操作用で作業を実行できません');
+      }
       checkPayloadSize(body.payload);
       const msg = enqueueRelay(auth.user.id, {
         fromDeviceId: auth.device?.id ?? (body.fromDeviceId || null),
