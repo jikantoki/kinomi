@@ -13,6 +13,7 @@ import {
   setServerSession,
 } from './servers.js';
 import { classifyInstruction } from './router.js';
+import { renderMarkdown } from './markdown.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -798,39 +799,40 @@ function pendingHtml(item) {
   const elapsed = `<span data-elapsed="${item.startedAt}">${elapsedText(item.startedAt)}</span>`;
   if (item.kind === 'stream') {
     if (item.state === 'error') {
-      return `<div class="msg assistant error-msg"><div class="bubble">`
-        + `${item.content ? `${escapeHtml(item.content)}\n` : ''}`
-        + `⚠ ${escapeHtml(item.error || '生成に失敗しました')}`
+      return `<div class="msg assistant error-msg"><div class="bubble md">`
+        + `${item.content ? renderMarkdown(item.content) : ''}`
+        + `<p>⚠ ${escapeHtml(item.error || '生成に失敗しました')}</p>`
         + `<br><button type="button" class="retry-btn" data-retry-stream>再送する</button>`
         + `</div></div>`;
     }
-    const status = item.content
-      ? `生成中… ${elapsed}`
-      : `考え中… ${elapsed}`;
-    return `<div class="msg assistant"><div class="bubble">`
-      + `<span id="streamingBubbleText">${escapeHtml(item.content)}</span>`
+    const statusLabel = item.content ? '生成中…' : '考え中…';
+    return `<div class="msg assistant"><div class="bubble md">`
+      + `<div id="streamingBubbleText">${renderMarkdown(item.content)}</div>`
       + `<span class="stream-cursor" aria-hidden="true"></span>`
       + `<div class="stream-status"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>`
-      + `<span id="streamingStatus">${status}</span>`
+      + `<span id="streamingStatus"><span id="streamingStatusLabel">${statusLabel}</span> ${elapsed}</span>`
       + `<button type="button" class="stop-btn" data-stop-stream>生成を停止</button></div>`
       + `</div></div>`;
   }
-  // relay: 実行デバイス経路の状態
-  let text;
-  if (item.state === 'sending') text = '送信中…';
-  else if (item.state === 'done') text = `実行デバイスから完了通知を受けました（${elapsed}）`;
-  else if (item.state === 'failed') text = `実行デバイスから失敗通知を受けました（${elapsed}）`;
+  // relay: 実行デバイス経路の状態。elapsed はHTML断片なので
+  // 状態文全体をエスケープせず、デバイス名だけエスケープして組み立てる
+  // （全体エスケープすると経過spanがタグのまま表示される不具合になる）。
+  const device = escapeHtml(item.deviceName || '');
+  let textHtml;
+  if (item.state === 'sending') textHtml = '送信中…';
+  else if (item.state === 'done') textHtml = `実行デバイスから完了通知を受けました（${elapsed}）`;
+  else if (item.state === 'failed') textHtml = `実行デバイスから失敗通知を受けました（${elapsed}）`;
   else if (item.online) {
-    text = `送信済み・実行デバイス「${item.deviceName}」で実行中…（経過 ${elapsed}）`
+    textHtml = `送信済み・実行デバイス「${device}」で実行中…（経過 ${elapsed}）`
       + '。承認が必要な操作は承認要求カードに出ます。';
   } else {
-    text = `送信済み・実行デバイス待ち（オフライン）: 「${item.deviceName}」が`
+    textHtml = `送信済み・実行デバイス待ち（オフライン）: 「${device}」が`
       + `オンラインになると実行されます（経過 ${elapsed}）。`;
   }
   return `<div class="msg assistant status-msg"><div class="bubble">`
     + `${item.state === 'waiting' || item.state === 'sending'
       ? '<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span> ' : ''}`
-    + `${escapeHtml(text)}</div></div>`;
+    + `${textHtml}</div></div>`;
 }
 
 function renderChat() {
@@ -840,7 +842,7 @@ function renderChat() {
   $('chatEmpty').hidden = history.length > 0 || pendingStatuses.length > 0;
   box.innerHTML = history.map((m) => {
     const role = m.role === 'user' ? 'user' : 'assistant';
-    return `<div class="msg ${role}"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
+    return `<div class="msg ${role}"><div class="bubble md">${renderMarkdown(m.content)}</div></div>`;
   }).join('') + pendingStatuses.map(pendingHtml).join('');
   const users = history.filter((m) => m.role === 'user').slice(-12).reverse();
   $('historyList').innerHTML = users.length
@@ -857,9 +859,9 @@ setInterval(() => {
     el.textContent = elapsedText(Number(el.dataset.elapsed));
   });
   const item = pendingStatuses.find((x) => x.kind === 'stream' && x.state !== 'error');
-  const statusEl = $('streamingStatus');
-  if (item && statusEl) {
-    statusEl.textContent = `${item.content ? '生成中' : '考え中'}… ${elapsedText(item.startedAt)}`;
+  const labelEl = $('streamingStatusLabel');
+  if (item && labelEl) {
+    labelEl.textContent = item.content ? '生成中…' : '考え中…';
   }
 }, 1000);
 
@@ -1065,7 +1067,7 @@ async function streamChat(instruction, messages) {
         item.state = 'streaming';
         item.content += data.content;
         const el = $('streamingBubbleText');
-        if (el) el.textContent = item.content;
+        if (el) el.innerHTML = renderMarkdown(item.content);
         const scroll = $('chatScroll');
         if (scroll) scroll.scrollTop = scroll.scrollHeight;
       } else if (event === 'done') {
@@ -2771,7 +2773,19 @@ $('serverOpenBtn').onclick = () => {
 $('sidebarToggle').onclick = () => document.body.classList.toggle('sidebar-open');
 $('newChatBtn').onclick = newChat;
 // 履歴クリックで、その指示を入力欄へ戻して編集・再送できるようにする
-$('chatMessages').addEventListener('click', (e) => {
+$('chatMessages').addEventListener('click', async (e) => {
+  const copyBtn = e.target.closest?.('[data-copy-code]');
+  if (copyBtn) {
+    const code = copyBtn.closest('.code-block')?.querySelector('pre code')?.textContent || '';
+    try {
+      await navigator.clipboard.writeText(code);
+      copyBtn.textContent = 'コピーしました';
+    } catch {
+      copyBtn.textContent = 'コピー失敗';
+    }
+    setTimeout(() => { copyBtn.textContent = 'コピー'; }, 1500);
+    return;
+  }
   if (e.target.closest?.('[data-stop-stream]')) {
     if (streamAbort) streamAbort.abort();
     return;
