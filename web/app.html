@@ -214,6 +214,53 @@
     <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
   </section>
 
+  <section id="notifySection" hidden>
+    <h2>通知設定</h2>
+    <p class="status">リマインド・スケジュール・タスク完了などの通知先を設定します。</p>
+    <h3 style="font-size:14px;margin:16px 0 4px">この端末のプッシュ通知</h3>
+    <p class="status" id="pushState">確認中…</p>
+    <div class="row">
+      <button id="pushEnableBtn" class="primary">この端末で通知を許可する</button>
+      <button id="pushDisableBtn">この端末の購読を解除</button>
+      <span id="pushStatus" class="status"></span>
+    </div>
+    <h3 style="font-size:14px;margin:24px 0 4px">通知チャネル</h3>
+    <label class="check"><input type="checkbox" id="notifyPush"> プッシュ通知</label>
+    <label class="check"><input type="checkbox" id="notifyEmail"> メール通知</label>
+    <label for="notifyEmailAddress">通知先メールアドレス</label>
+    <input id="notifyEmailAddress" type="email" autocomplete="email"
+      placeholder="you@example.com">
+    <label class="check"><input type="checkbox" id="notifyWebhook"> Webhook通知</label>
+    <label class="check"><input type="checkbox" id="notifyAlarm"> アラーム音</label>
+    <div class="row">
+      <button id="notifySaveBtn" class="primary">通知設定を保存</button>
+      <button id="notifyReloadBtn">再読み込み</button>
+      <span id="notifyStatus" class="status"></span>
+    </div>
+    <p class="status">メール通知は、サーバー側でメール送信が設定されている場合に送られます。
+      未設定の場合は送信されず、その旨が結果に表示されます。</p>
+  </section>
+
+  <section id="scheduleSection" hidden>
+    <h2>スケジュール / リマインド</h2>
+    <p class="status">現在はこのブラウザに保存した分だけのローカル表示です
+      （サーバーとの同期APIは未接続のため、他の端末とは共有されません）。</p>
+    <ul id="scheduleList" class="plain" style="margin-top:12px"></ul>
+    <label for="scheduleTitle">タイトル</label>
+    <input id="scheduleTitle" placeholder="例: 免許更新">
+    <label for="scheduleAt">日時</label>
+    <input id="scheduleAt" type="datetime-local">
+    <label for="scheduleKind">種別</label>
+    <select id="scheduleKind">
+      <option value="reminder">リマインド</option>
+      <option value="schedule">スケジュール</option>
+    </select>
+    <div class="row">
+      <button id="scheduleAddBtn" class="primary">追加</button>
+      <span id="scheduleStatus" class="status"></span>
+    </div>
+  </section>
+
   <section>
     <h2>アラーム</h2>
     <label class="check"><input type="checkbox" id="alarmAuto" checked>
@@ -265,6 +312,33 @@
       <button id="adminGoogleSaveBtn" class="primary">Google連携を保存</button>
       <span id="adminGoogleStatus" class="status"></span>
     </div>
+
+    <h3 style="font-size:14px;margin:24px 0 4px">プッシュ通知セットアップ</h3>
+    <p class="status">ブラウザ/Androidへのプッシュ通知に使うVAPID鍵の設定です。
+      外部サービスの登録は不要で、この画面だけで完結します。</p>
+    <div class="row" style="margin-top:8px">
+      <div class="progress" style="flex:1"><div id="pushWizardProgressBar" style="width:0%"></div></div>
+      <span id="pushWizardProgressText" class="status"></span>
+    </div>
+    <div id="pushWizardSteps" style="display:grid;gap:8px;margin-top:12px"></div>
+    <div class="row">
+      <button id="adminPushGenerateBtn" class="primary">① 鍵を生成</button>
+      <span id="adminPushGenerateStatus" class="status"></span>
+    </div>
+    <label for="adminVapidSubject">② 連絡先（mailto:メールアドレス）</label>
+    <input id="adminVapidSubject" placeholder="mailto:you@example.com" autocomplete="off">
+    <label for="adminVapidPublicKey">VAPID公開鍵</label>
+    <input id="adminVapidPublicKey" autocomplete="off" placeholder="鍵生成で自動入力されます">
+    <label for="adminVapidPrivateKey">VAPID秘密鍵（手入力する場合のみ）</label>
+    <input id="adminVapidPrivateKey" type="password" autocomplete="off" placeholder="未保存">
+    <p class="status" id="adminVapidSecretState"></p>
+    <div class="row">
+      <button id="adminPushSaveBtn" class="primary">③ プッシュ設定を保存</button>
+      <button id="adminPushTestBtn">④ テスト送信（自分の購読へ）</button>
+      <span id="adminPushStatus" class="status"></span>
+    </div>
+    <p class="status">テスト送信の前に、上の「通知設定」でこの端末の通知を許可してください。
+      未設定・未購読の場合は理由が表示されます。</p>
 
     <h3 style="font-size:14px;margin:24px 0 4px">ユーザー管理</h3>
     <div class="row" style="margin-top:0">

@@ -10,6 +10,8 @@ import {
   GOOGLE_SETUP_STEPS,
   wizardProgress,
   sortUsers,
+  PUSH_SETUP_STEPS,
+  pushWizardProgress,
 } from '../web/admin.js';
 
 test('admin判定: adminだけ表示、normal/未ログインは非表示', () => {
@@ -122,4 +124,57 @@ test('sortUsers: adminが先、同ロールは名前順', () => {
     { id: '3', username: 'carol', role: 'normal' },
   ]);
   assert.deepEqual(sorted.map((u) => u.username), ['alice', 'bob', 'carol']);
+});
+
+
+test('settingsToForm: VAPID秘密鍵は再表示せず保存済みフラグだけ返す', () => {
+  const form = settingsToForm({
+    vapidPublicKey: 'pubkey',
+    hasVapidPrivateKey: true,
+    vapidSubject: 'mailto:a@example.com',
+    vapidConfigured: true,
+  });
+  assert.equal(form.vapidPublicKey, 'pubkey');
+  assert.equal(form.vapidPrivateKey, '');
+  assert.equal(form.hasVapidPrivateKey, true);
+  assert.equal(form.vapidSubject, 'mailto:a@example.com');
+  assert.equal(form.vapidConfigured, true);
+});
+
+test('formToSettingsPayload: VAPID秘密鍵は入力時のみ送る', () => {
+  const without = formToSettingsPayload({
+    vapidPublicKey: 'pub', vapidPrivateKey: '', vapidSubject: 'mailto:a@example.com',
+  });
+  assert.equal(without.vapidPublicKey, 'pub');
+  assert.equal(without.vapidSubject, 'mailto:a@example.com');
+  assert.ok(!('vapidPrivateKey' in without));
+  const withSecret = formToSettingsPayload({
+    vapidPublicKey: 'pub', vapidPrivateKey: '  priv  ', vapidSubject: '',
+  });
+  assert.equal(withSecret.vapidPrivateKey, 'priv');
+});
+
+test('プッシュ通知セットアップ導線の進捗', () => {
+  assert.deepEqual(PUSH_SETUP_STEPS.map((s) => s.id),
+    ['generate', 'subject', 'save', 'test']);
+  const none = pushWizardProgress({}, {});
+  assert.equal(none.done, 0);
+  assert.equal(none.nextStepId, 'generate');
+
+  const generated = pushWizardProgress(
+    { vapidConfigured: true, vapidSubject: 'mailto:kinomi@localhost' }, {});
+  assert.deepEqual(generated.doneIds, ['generate', 'save']);
+  assert.equal(generated.nextStepId, 'subject');
+
+  const ready = pushWizardProgress(
+    { vapidConfigured: true, vapidSubject: 'mailto:a@example.com' },
+    { subscribed: true, testSent: false });
+  assert.equal(ready.nextStepId, 'test');
+  assert.equal(ready.complete, false);
+
+  const done = pushWizardProgress(
+    { vapidConfigured: true, vapidSubject: 'mailto:a@example.com' },
+    { subscribed: true, testSent: true });
+  assert.equal(done.complete, true);
+  assert.equal(done.percent, 100);
 });

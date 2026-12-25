@@ -107,6 +107,7 @@ async function login() {
   await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
   await refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
+  await refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
 }
 
 function logout() {
@@ -114,6 +115,8 @@ function logout() {
   currentUser = null;
   $('adminSection').hidden = true;
   $('librarySection').hidden = true;
+  $('notifySection').hidden = true;
+  $('scheduleSection').hidden = true;
   libItems = [];
   resetLibraryForm();
   attachedImages = [];
@@ -361,6 +364,15 @@ async function loadAdminSettings() {
   setStatus('adminGoogleSecretState',
     form.hasGoogleClientSecret ? 'クライアントシークレットは保存済みです（再表示しません）' : 'クライアントシークレットは未保存です',
     form.hasGoogleClientSecret ? 'ok' : '');
+  $('adminVapidPublicKey').value = form.vapidPublicKey;
+  $('adminVapidPrivateKey').value = '';
+  $('adminVapidPrivateKey').placeholder = form.hasVapidPrivateKey
+    ? '保存済み（変更する場合のみ入力）' : '未保存';
+  $('adminVapidSubject').value = form.vapidSubject;
+  setStatus('adminVapidSecretState',
+    form.hasVapidPrivateKey ? 'VAPID秘密鍵は保存済みです（再表示しません）' : 'VAPID秘密鍵は未保存です',
+    form.hasVapidPrivateKey ? 'ok' : '');
+  await renderPushWizard(result?.settings || result || {});
 }
 
 function readAdminForm() {
@@ -817,6 +829,257 @@ async function setScreenshotAuto(enabled) {
   setStatus('screenshotStatus', '自動更新中（10秒ごと）', 'ok');
 }
 
+// ---- 通知設定 / Web Push / スケジュール一覧 (v0.18) ----
+
+let notifyLib = null;
+let pushTestSent = false;
+async function loadNotifyLib() {
+  if (!notifyLib) notifyLib = await import('./notify-settings.js');
+  return notifyLib;
+}
+
+async function refreshNotifySection() {
+  const show = Boolean(store.token);
+  $('notifySection').hidden = !show;
+  $('scheduleSection').hidden = !show;
+  if (!show) return;
+  renderScheduleList();
+  await loadNotifySettings();
+  await refreshPushState();
+}
+
+async function loadNotifySettings() {
+  const lib = await loadNotifyLib();
+  const result = await api('GET', '/api/me/notify-settings');
+  const form = lib.notifySettingsToForm(result?.settings || {});
+  $('notifyPush').checked = form.push;
+  $('notifyEmail').checked = form.email;
+  $('notifyEmailAddress').value = form.emailAddress;
+  $('notifyWebhook').checked = form.webhook;
+  $('notifyAlarm').checked = form.alarm;
+  return result;
+}
+
+async function saveNotifySettings() {
+  const lib = await loadNotifyLib();
+  const payload = lib.formToNotifyPayload({
+    push: $('notifyPush').checked,
+    email: $('notifyEmail').checked,
+    emailAddress: $('notifyEmailAddress').value,
+    webhook: $('notifyWebhook').checked,
+    alarm: $('notifyAlarm').checked,
+  });
+  await api('PUT', '/api/me/notify-settings', payload);
+  setStatus('notifyStatus', '保存しました', 'ok');
+  log('通知設定を保存');
+}
+
+async function currentPushSubscription() {
+  if (!('serviceWorker' in navigator)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg?.pushManager) return null;
+  return reg.pushManager.getSubscription();
+}
+
+async function refreshPushState() {
+  const lib = await loadNotifyLib();
+  let vapidConfigured = null;
+  try {
+    const result = await api('GET', '/api/push/subscriptions');
+    vapidConfigured = result?.vapidConfigured;
+  } catch { /* 未ログイン等は下の表示で足りる */ }
+  const state = lib.pushSupportState({
+    hasServiceWorker: 'serviceWorker' in navigator,
+    hasPushManager: 'PushManager' in window,
+    permission: 'Notification' in window ? Notification.permission : 'denied',
+    vapidConfigured,
+  });
+  const sub = await currentPushSubscription().catch(() => null);
+  setStatus('pushState',
+    sub ? `${state.message}（この端末は購読済み）` : state.message,
+    sub ? 'ok' : (state.state === 'denied' || state.state === 'unconfigured' ? 'err' : ''));
+  return { state, subscription: sub };
+}
+
+async function enablePush() {
+  const lib = await loadNotifyLib();
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    throw new Error('このブラウザはWeb Pushに対応していません');
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error('通知が許可されませんでした。ブラウザのサイト設定から許可してください');
+  }
+  // VAPID公開鍵取得 (未設定ならサーバーが503で理由を返す)
+  const keyResult = await api('GET', '/api/push/vapid-public-key');
+  const publicKey = keyResult?.publicKey;
+  if (!publicKey) throw new Error('サーバーからVAPID公開鍵が返りませんでした');
+  const reg = await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: lib.urlBase64ToUint8Array(publicKey),
+    });
+  }
+  await api('POST', '/api/push/subscriptions', lib.subscriptionToPayload(sub));
+  setStatus('pushStatus', 'この端末の購読を登録しました', 'ok');
+  log('プッシュ購読を登録');
+  await refreshPushState();
+  await renderPushWizard().catch(() => {});
+}
+
+async function disablePush() {
+  const lib = await loadNotifyLib();
+  const sub = await currentPushSubscription();
+  if (sub) {
+    await api('DELETE',
+      `/api/push/subscriptions?endpoint=${encodeURIComponent(sub.endpoint)}`)
+      .catch((e) => log(`サーバー側の購読削除失敗: ${e.message}`));
+    await sub.unsubscribe().catch(() => {});
+  }
+  setStatus('pushStatus', 'この端末の購読を解除しました', 'ok');
+  await refreshPushState();
+}
+
+// スケジュール/リマインド: サーバー同期API未接続のためlocalStorage表示のみ
+function localScheduleItems() {
+  try { return JSON.parse(localStorage.getItem('kinomi.scheduleItems') || '[]'); }
+  catch { return []; }
+}
+function saveLocalScheduleItems(items) {
+  localStorage.setItem('kinomi.scheduleItems', JSON.stringify(items));
+}
+
+async function renderScheduleList() {
+  const lib = await loadNotifyLib();
+  const items = lib.normalizeScheduleItems(localScheduleItems());
+  const list = $('scheduleList');
+  list.innerHTML = '';
+  if (!items.length) {
+    list.innerHTML = '<li class="empty">まだありません（ローカル保存分のみ表示）</li>';
+    return;
+  }
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = 'card';
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = lib.scheduleItemLabel(item);
+    if (item.done) title.style.textDecoration = 'line-through';
+    const row = document.createElement('div');
+    row.className = 'row';
+    const doneBtn = document.createElement('button');
+    doneBtn.textContent = item.done ? '未完了に戻す' : '完了';
+    doneBtn.onclick = () => {
+      const all = localScheduleItems().map((i) =>
+        (i.id === item.id ? { ...i, done: !item.done } : i));
+      saveLocalScheduleItems(all);
+      renderScheduleList();
+    };
+    const delBtn = document.createElement('button');
+    delBtn.className = 'danger';
+    delBtn.textContent = '削除';
+    delBtn.onclick = () => {
+      saveLocalScheduleItems(localScheduleItems().filter((i) => i.id !== item.id));
+      renderScheduleList();
+    };
+    row.append(doneBtn, delBtn);
+    li.append(title, row);
+    list.append(li);
+  }
+}
+
+async function addScheduleItem() {
+  const title = $('scheduleTitle').value.trim();
+  if (!title) throw new Error('タイトルを入力してください');
+  const atRaw = $('scheduleAt').value;
+  const items = localScheduleItems();
+  items.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    title,
+    at: atRaw ? new Date(atRaw).toISOString() : '',
+    kind: $('scheduleKind').value,
+    done: false,
+  });
+  saveLocalScheduleItems(items);
+  $('scheduleTitle').value = '';
+  $('scheduleAt').value = '';
+  setStatus('scheduleStatus', '追加しました（ローカル保存）', 'ok');
+  await renderScheduleList();
+}
+
+// ---- admin: プッシュ通知セットアップ導線 ----
+
+async function renderPushWizard(settings) {
+  const lib = await loadAdminLib();
+  let current = settings;
+  if (!current) {
+    if ($('adminSection').hidden) return;
+    const result = await api('GET', '/api/admin/settings').catch(() => null);
+    current = result?.settings || {};
+  }
+  const sub = await currentPushSubscription().catch(() => null);
+  const progress = lib.pushWizardProgress(current, {
+    subscribed: Boolean(sub),
+    testSent: pushTestSent,
+  });
+  $('pushWizardProgressBar').style.width = `${progress.percent}%`;
+  $('pushWizardProgressText').textContent =
+    `${progress.done}/${progress.total} 完了`;
+  const wrap = $('pushWizardSteps');
+  wrap.innerHTML = '';
+  lib.PUSH_SETUP_STEPS.forEach((step, i) => {
+    const done = progress.doneIds.includes(step.id);
+    const div = document.createElement('div');
+    div.className = `wizard-step${done ? ' done' : ''}`;
+    div.innerHTML = `<div class="step-head">${done ? '✓' : `${i + 1}.`} ${escapeHtml(step.title)}</div>`
+      + `<p>${escapeHtml(step.body)}</p>`;
+    wrap.append(div);
+  });
+}
+
+async function generateVapid() {
+  const subject = $('adminVapidSubject').value.trim();
+  const result = await api('POST', '/api/admin/push/generate-vapid',
+    subject ? { subject } : {});
+  $('adminVapidPublicKey').value = result?.publicKey || '';
+  setStatus('adminPushGenerateStatus',
+    result?.note || '鍵を生成して保存しました', 'ok');
+  log(`VAPID鍵を生成（公開鍵: ${result?.publicKey || ''}）`);
+  await loadAdminSettings();
+}
+
+async function savePushSettings() {
+  const lib = await loadAdminLib();
+  const payload = lib.formToSettingsPayload({
+    ...readAdminForm(),
+    vapidPublicKey: $('adminVapidPublicKey').value,
+    vapidPrivateKey: $('adminVapidPrivateKey').value,
+    vapidSubject: $('adminVapidSubject').value,
+  });
+  await api('PUT', '/api/admin/settings', payload);
+  $('adminVapidPrivateKey').value = '';
+  setStatus('adminPushStatus', 'プッシュ設定を保存しました', 'ok');
+  log('プッシュ設定を保存');
+  await loadAdminSettings();
+}
+
+async function testPush() {
+  // 未設定/未購読はサーバーが理由付きで返す
+  const result = await api('POST', '/api/admin/push/test', {});
+  pushTestSent = (result?.sent || 0) > 0;
+  const detail = (result?.results || [])
+    .map((r) => (r.ok ? '送信OK' : `失敗: ${r.error || r.code || r.status || ''}`))
+    .join(' / ');
+  setStatus('adminPushStatus',
+    `テスト送信: ${result?.sent || 0}/${result?.attempted || 0} 件 ${detail}`,
+    pushTestSent ? 'ok' : 'err');
+  log(`プッシュテスト送信: ${result?.sent || 0}/${result?.attempted || 0}`);
+  await renderPushWizard();
+}
+
 // ---- 配線 ----
 
 function guard(statusId, fn) {
@@ -892,6 +1155,22 @@ $('adminSaveBtn').onclick = guard('adminSettingsStatus', saveAdminSettings);
 $('adminReloadBtn').onclick = guard('adminSettingsStatus', loadAdminSettings);
 $('adminGoogleSaveBtn').onclick = guard('adminGoogleStatus', saveGoogleSettings);
 $('adminUsersBtn').onclick = guard('adminUsersStatus', loadAdminUsers);
+$('pushEnableBtn').onclick = guard('pushStatus', enablePush);
+$('pushDisableBtn').onclick = guard('pushStatus', disablePush);
+$('notifySaveBtn').onclick = guard('notifyStatus', saveNotifySettings);
+$('notifyReloadBtn').onclick = guard('notifyStatus', loadNotifySettings);
+$('scheduleAddBtn').onclick = guard('scheduleStatus', addScheduleItem);
+$('adminPushGenerateBtn').onclick = guard('adminPushGenerateStatus', generateVapid);
+$('adminPushSaveBtn').onclick = guard('adminPushStatus', savePushSettings);
+$('adminPushTestBtn').onclick = guard('adminPushStatus', testPush);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'kinomi-push-subscription-change') {
+      log('プッシュ購読が更新されました。再購読のため通知許可を押し直してください');
+      refreshPushState().catch(() => {});
+    }
+  });
+}
 
 refreshConnStatus();
 renderApprovals();
@@ -901,4 +1180,5 @@ if (store.token) {
   refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
   refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
+  refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
 }

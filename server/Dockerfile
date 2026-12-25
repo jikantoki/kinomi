@@ -4,6 +4,7 @@ FROM node:22-alpine
 # server.js と web/ (紹介ページ・チャットページ) の両方をイメージに含める。
 WORKDIR /app
 COPY server/server.js ./server.js
+COPY server/push.js ./push.js
 COPY web ./web
 
 # データは volume (/data) に置く。非root (node) で動かす。

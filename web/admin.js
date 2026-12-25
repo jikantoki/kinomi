@@ -40,6 +40,11 @@ export function settingsToForm(settings = {}) {
     googleClientId: String(settings.googleClientId || ''),
     googleClientSecret: '',
     hasGoogleClientSecret: Boolean(settings.hasGoogleClientSecret),
+    vapidPublicKey: String(settings.vapidPublicKey || ''),
+    vapidPrivateKey: '',
+    hasVapidPrivateKey: Boolean(settings.hasVapidPrivateKey),
+    vapidSubject: String(settings.vapidSubject || ''),
+    vapidConfigured: Boolean(settings.vapidConfigured),
   };
   for (const { key } of NUMERIC_SETTINGS) {
     const n = Number(settings[key]);
@@ -67,7 +72,66 @@ export function formToSettingsPayload(form = {}) {
   }
   const secret = String(form.googleClientSecret || '').trim();
   if (secret) payload.googleClientSecret = secret;
+  // VAPID: 公開鍵・連絡先は常時送る。秘密鍵は入力時のみ (空欄なら既存値を維持)
+  if (form.vapidPublicKey !== undefined) {
+    payload.vapidPublicKey = String(form.vapidPublicKey || '').trim();
+  }
+  if (form.vapidSubject !== undefined) {
+    payload.vapidSubject = String(form.vapidSubject || '').trim();
+  }
+  const vapidSecret = String(form.vapidPrivateKey || '').trim();
+  if (vapidSecret) payload.vapidPrivateKey = vapidSecret;
   return payload;
+}
+
+// ---- プッシュ通知セットアップ ウィザード (v0.18) ----
+
+export const PUSH_SETUP_STEPS = [
+  {
+    id: 'generate',
+    title: 'VAPID鍵を生成する',
+    body: '「鍵を生成」ボタンを押すと、サーバー側で鍵ペアを作って保存します。外部サービスの登録は不要です。既存の鍵がある状態で再生成すると、既存の購読は再購読が必要になります。',
+  },
+  {
+    id: 'subject',
+    title: '連絡先メールを入力する',
+    body: 'プッシュサービスが問題時に連絡するための宛先です。mailto:自分のメールアドレス の形式で入力します。',
+  },
+  {
+    id: 'save',
+    title: '保存する',
+    body: '公開鍵・連絡先（手入力する場合は秘密鍵も）を「プッシュ設定を保存」で保存します。秘密鍵は保存後、画面に再表示されません。',
+  },
+  {
+    id: 'test',
+    title: '自分の端末で通知を許可してテスト送信する',
+    body: '通知設定セクションでこの端末の通知を許可（購読）してから、「テスト送信」を押します。通知が届けば完了です。未設定・未購読の場合は理由が表示されます。',
+  },
+];
+
+// サーバー設定と端末状態からプッシュ導線の進捗を計算する。
+// state: { subscribed, testSent }
+export function pushWizardProgress(settings = {}, state = {}) {
+  const doneIds = [];
+  if (settings.vapidConfigured || (settings.vapidPublicKey && settings.hasVapidPrivateKey)) {
+    doneIds.push('generate', 'save');
+  }
+  if (settings.vapidSubject && settings.vapidSubject !== 'mailto:kinomi@localhost') {
+    doneIds.push('subject');
+  }
+  if (state.subscribed && state.testSent) doneIds.push('test');
+  const done = new Set(doneIds);
+  const total = PUSH_SETUP_STEPS.length;
+  const doneCount = PUSH_SETUP_STEPS.filter((s) => done.has(s.id)).length;
+  const next = PUSH_SETUP_STEPS.find((s) => !done.has(s.id)) || null;
+  return {
+    doneIds: PUSH_SETUP_STEPS.filter((s) => done.has(s.id)).map((s) => s.id),
+    done: doneCount,
+    total,
+    percent: total ? Math.round((doneCount / total) * 100) : 100,
+    nextStepId: next ? next.id : null,
+    complete: doneCount === total,
+  };
 }
 
 // ---- Google連携セットアップ ウィザード ----
@@ -143,5 +207,6 @@ if (typeof window !== 'undefined') {
     ROLES, isAdmin, canShowAdmin, roleLabel, isValidRole,
     NUMERIC_SETTINGS, settingsToForm, formToSettingsPayload,
     GOOGLE_SETUP_STEPS, wizardProgress, sortUsers,
+    PUSH_SETUP_STEPS, pushWizardProgress,
   };
 }

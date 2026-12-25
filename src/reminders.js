@@ -40,7 +40,7 @@ export function createReminderStore(file) {
     get(id) {
       return load().find((r) => r.id === id) || null;
     },
-    add({ title, dueAt, repeat = 'none' }) {
+    add({ title, dueAt, repeat = 'none', channels }) {
       if (!title?.trim()) throw new Error('titleが必要です');
       repeatDays(repeat); // 検証
       const item = {
@@ -48,6 +48,7 @@ export function createReminderStore(file) {
         title: title.trim(),
         dueAt: toDate(dueAt).toISOString(),
         repeat,
+        channels,
         done: false,
         snoozeUntil: null,
         createdAt: new Date().toISOString(),
@@ -112,6 +113,7 @@ export function createReminderStore(file) {
           title: item.title,
           dueAt: due.toISOString(),
           repeat: item.repeat,
+          channels: item.channels,
           done: false,
           snoozeUntil: null,
           createdAt: new Date().toISOString(),

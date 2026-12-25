@@ -11,6 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sendPushToSubscriptions, isVapidConfigured, generateVapidKeys } from './push.js';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -47,13 +48,19 @@ export function defaultOptions() {
     adminUsername: process.env.ADMIN_USERNAME || '',
     googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+    // Web Push (v0.18)。鍵未設定ならプッシュ送信は明示的に失敗する
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+    vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+    vapidSubject: process.env.VAPID_SUBJECT || 'mailto:kinomi@localhost',
+    // テスト注入用 (通常は未指定でグローバルfetch)
+    pushFetchImpl: null,
   };
 }
 
 // ---------- ストア ----------
 
 function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {} };
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [] };
 }
 
 class Store {
@@ -262,6 +269,87 @@ function validateLibraryItem({ type, name, description, content }) {
 }
 
 
+// ---------- 通知設定 / Web Push (v0.18) ----------
+
+const NOTIFY_CHANNELS = ['push', 'email', 'webhook', 'alarm'];
+
+function defaultNotifySettings() {
+  return { push: true, email: false, webhook: true, alarm: true, emailAddress: '' };
+}
+
+function publicNotifySettings(stored) {
+  return { ...defaultNotifySettings(), ...(stored?.settings || {}) };
+}
+
+function validateNotifySettings(input) {
+  if (!isPlainObject(input)) {
+    throw new HttpError(400, 'invalid', '通知設定はJSONオブジェクトで指定してください');
+  }
+  const out = {};
+  for (const key of NOTIFY_CHANNELS) {
+    if (input[key] !== undefined) {
+      if (typeof input[key] !== 'boolean') {
+        throw new HttpError(400, 'invalid', `${key} は真偽値で指定してください`);
+      }
+      out[key] = input[key];
+    }
+  }
+  if (input.emailAddress !== undefined) {
+    if (typeof input.emailAddress !== 'string') {
+      throw new HttpError(400, 'invalid', 'emailAddress は文字列で指定してください');
+    }
+    out.emailAddress = input.emailAddress.trim();
+  }
+  const merged = { ...defaultNotifySettings(), ...out };
+  if (merged.emailAddress
+    && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(merged.emailAddress)) {
+    throw new HttpError(400, 'invalid', 'emailAddress の形式が不正です');
+  }
+  if (merged.email && !merged.emailAddress) {
+    throw new HttpError(400, 'invalid', 'メール通知を有効にする場合は emailAddress が必要です');
+  }
+  return out;
+}
+
+// PushSubscription の検証。endpointはhttps必須 (localhostのみhttp可)。
+function validatePushSubscription(body) {
+  const endpoint = String(body?.endpoint ?? '').trim();
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new HttpError(400, 'invalid', 'endpoint はURLで指定してください');
+  }
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(isLocal && url.protocol === 'http:')) {
+    throw new HttpError(400, 'invalid', 'endpoint は https URL で指定してください');
+  }
+  const p256dh = String(body?.keys?.p256dh ?? '');
+  const auth = String(body?.keys?.auth ?? '');
+  const p256dhBuf = Buffer.from(p256dh, 'base64url');
+  const authBuf = Buffer.from(auth, 'base64url');
+  if (p256dhBuf.length !== 65 || p256dhBuf[0] !== 0x04) {
+    throw new HttpError(400, 'invalid', 'keys.p256dh は65バイト非圧縮P-256公開鍵 (base64url) が必要です');
+  }
+  if (authBuf.length < 16) {
+    throw new HttpError(400, 'invalid', 'keys.auth は16バイト以上 (base64url) が必要です');
+  }
+  return { endpoint, keys: { p256dh, auth } };
+}
+
+function publicPushSubscription(sub) {
+  // endpoint全体は返さず、識別用のホストと末尾だけ返す
+  let host = '';
+  try { host = new URL(sub.endpoint).host; } catch { /* 保存済みは検証済み */ }
+  return {
+    id: sub.id,
+    endpointHost: host,
+    endpointTail: sub.endpoint.slice(-12),
+    createdAt: sub.createdAt,
+    updatedAt: sub.updatedAt,
+  };
+}
+
 // ---------- 静的Web配信 (web/) ----------
 
 const STATIC_MIME = {
@@ -347,7 +435,7 @@ function serveStatic(req, res, pathname, webRoot) {
   const ext = path.extname(filePath).toLowerCase();
   const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
   // HTMLは常に最新を取りに行かせ、それ以外は短めにキャッシュさせる
-  const cacheControl = ext === '.html'
+  const cacheControl = (ext === '.html' || path.basename(filePath) === 'sw.js')
     ? 'no-cache'
     : 'public, max-age=300';
   const headers = {
@@ -381,6 +469,17 @@ export function createServer(options = {}) {
   const db = store.db;
   db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
   if (!Array.isArray(db.library)) db.library = [];
+  if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
+  if (!Array.isArray(db.notifySettings)) db.notifySettings = [];
+  // VAPID鍵はadmin設定 (db.settings) が環境変数より優先
+  function currentVapid() {
+    return {
+      publicKey: ('vapidPublicKey' in db.settings ? db.settings.vapidPublicKey : opts.vapidPublicKey) || '',
+      privateKey: ('vapidPrivateKey' in db.settings ? db.settings.vapidPrivateKey : opts.vapidPrivateKey) || '',
+      subject: ('vapidSubject' in db.settings ? db.settings.vapidSubject : opts.vapidSubject)
+        || 'mailto:kinomi@localhost',
+    };
+  }
 
   // ロール移行: 既存ユーザーにroleが無ければ補う。
   // ADMIN_USERNAME指定ユーザーはadmin。adminが誰もいなければ最初のユーザーをadminに。
@@ -402,6 +501,7 @@ export function createServer(options = {}) {
   const SETTING_KEYS = [
     'allowSignup', 'knowhowMaxItemBytes', 'knowhowMaxTotalBytes',
     'relayRetentionDays', 'relayMaxPerAccount', 'googleClientId', 'googleClientSecret',
+    'vapidPublicKey', 'vapidPrivateKey', 'vapidSubject',
   ];
   function setting(key) {
     return key in db.settings ? db.settings[key] : opts[key];
@@ -416,6 +516,11 @@ export function createServer(options = {}) {
       googleClientId: setting('googleClientId') || '',
       // シークレット自体は返さない
       hasGoogleClientSecret: Boolean(setting('googleClientSecret')),
+      vapidPublicKey: currentVapid().publicKey,
+      // VAPID秘密鍵自体は返さない
+      hasVapidPrivateKey: Boolean(currentVapid().privateKey),
+      vapidSubject: currentVapid().subject,
+      vapidConfigured: isVapidConfigured(currentVapid()),
     };
   }
 
@@ -711,7 +816,141 @@ export function createServer(options = {}) {
         payload: body.payload,
       }));
       store.save();
-      return sendJson(res, 201, { delivered: messages.length, deviceIds: devices.map((d) => d.id) });
+      // Web Push: 通知設定でpush有効かつ購読があれば送る。
+      // 鍵未設定・送信失敗は結果に明示する (黙って成功扱いにしない)。
+      let push = null;
+      const notifySettings = publicNotifySettings(
+        db.notifySettings.find((n) => n.userId === auth.user.id));
+      const subscriptions = db.pushSubscriptions.filter((s) => s.userId === auth.user.id);
+      if (notifySettings.push && subscriptions.length) {
+        const title = String(body.title ?? 'Kinomi');
+        const text = String(body.body ?? body.payload?.summary ?? body.payload?.message ?? type);
+        const results = await sendPushToSubscriptions(
+          subscriptions,
+          { title, body: text, type, url: '/app.html' },
+          { vapid: currentVapid(), ...(opts.pushFetchImpl ? { fetchImpl: opts.pushFetchImpl } : {}) },
+        );
+        // 失効した購読 (404/410) は削除する
+        const gone = new Set(results.filter((r) => r.gone).map((r) => r.endpoint));
+        if (gone.size) {
+          db.pushSubscriptions = db.pushSubscriptions
+            .filter((s) => !(s.userId === auth.user.id && gone.has(s.endpoint)));
+          store.save();
+        }
+        push = {
+          attempted: results.length,
+          sent: results.filter((r) => r.ok).length,
+          results: results.map((r) => ({
+            ok: r.ok,
+            ...(r.status ? { status: r.status } : {}),
+            ...(r.code ? { code: r.code } : {}),
+            ...(r.error ? { error: r.error } : {}),
+            ...(r.gone ? { gone: true } : {}),
+          })),
+        };
+      }
+      return sendJson(res, 201, {
+        delivered: messages.length,
+        deviceIds: devices.map((d) => d.id),
+        ...(push ? { push } : {}),
+      });
+    }
+
+    // --- Web Push購読 / 通知設定 (v0.18) ---
+    if (method === 'GET' && pathname === '/api/push/vapid-public-key') {
+      authenticate(req);
+      if (!currentVapid().publicKey) {
+        throw new HttpError(503, 'vapid_not_configured',
+          'サーバーにVAPID鍵が未設定です (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY)。プッシュ通知は利用できません');
+      }
+      return sendJson(res, 200, { publicKey: currentVapid().publicKey });
+    }
+
+    if (method === 'GET' && pathname === '/api/push/subscriptions') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const mine = db.pushSubscriptions.filter((s) => s.userId === auth.user.id);
+      return sendJson(res, 200, {
+        subscriptions: mine.map(publicPushSubscription),
+        vapidConfigured: isVapidConfigured(currentVapid()),
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/push/subscriptions') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const sub = validatePushSubscription(body.subscription ?? body);
+      const now = Date.now();
+      // endpointで重複除去: 同一ユーザーの同一endpointは更新、他ユーザーのものは付け替える
+      // (同じブラウザで別アカウントにログインし直した場合に旧アカウントへ送らないため)
+      const existingIdx = db.pushSubscriptions.findIndex((s) => s.endpoint === sub.endpoint);
+      let stored;
+      if (existingIdx >= 0) {
+        stored = db.pushSubscriptions[existingIdx];
+        Object.assign(stored, { userId: auth.user.id, keys: sub.keys, updatedAt: now });
+      } else {
+        stored = {
+          id: newId(), userId: auth.user.id, ...sub,
+          createdAt: now, updatedAt: now,
+        };
+        db.pushSubscriptions.push(stored);
+      }
+      store.save();
+      return sendJson(res, existingIdx >= 0 ? 200 : 201, {
+        subscription: publicPushSubscription(stored),
+        deduplicated: existingIdx >= 0,
+      });
+    }
+
+    if (method === 'DELETE' && pathname === '/api/push/subscriptions') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      let endpoint = url.searchParams.get('endpoint') || '';
+      if (!endpoint) {
+        const body = await readJsonBody(req, opts.maxBodyBytes).catch(() => ({}));
+        endpoint = String(body.endpoint ?? body.subscription?.endpoint ?? '');
+      }
+      if (!endpoint) {
+        throw new HttpError(400, 'invalid', 'endpoint が必要です (クエリ ?endpoint= かJSONボディ)');
+      }
+      const idx = db.pushSubscriptions.findIndex(
+        (s) => s.endpoint === endpoint && s.userId === auth.user.id);
+      if (idx === -1) throw new HttpError(404, 'not_found', '購読が見つかりません');
+      db.pushSubscriptions.splice(idx, 1);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'GET' && pathname === '/api/me/notify-settings') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const stored = db.notifySettings.find((n) => n.userId === auth.user.id);
+      return sendJson(res, 200, {
+        settings: publicNotifySettings(stored),
+        vapidConfigured: isVapidConfigured(currentVapid()),
+      });
+    }
+
+    if (method === 'PUT' && pathname === '/api/me/notify-settings') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const patch = validateNotifySettings(body.settings ?? body);
+      let stored = db.notifySettings.find((n) => n.userId === auth.user.id);
+      if (!stored) {
+        stored = { userId: auth.user.id, settings: defaultNotifySettings() };
+        db.notifySettings.push(stored);
+      }
+      // 検証はマージ後の全体でも行う (email有効化済みでアドレスだけ消す等を防ぐ)
+      stored.settings = { ...stored.settings, ...patch };
+      validateNotifySettings(stored.settings);
+      stored.updatedAt = Date.now();
+      store.save();
+      return sendJson(res, 200, {
+        settings: publicNotifySettings(stored),
+        vapidConfigured: isVapidConfigured(currentVapid()),
+      });
     }
 
     // --- ノウハウ共有 ---
@@ -949,10 +1188,82 @@ export function createServer(options = {}) {
           } else {
             throw new HttpError(400, 'invalid', 'googleClientSecret は文字列で指定してください');
           }
+        } else if (key === 'vapidPublicKey' || key === 'vapidSubject') {
+          if (value === null) db.settings[key] = '';
+          else if (typeof value === 'string') db.settings[key] = value.trim();
+          else throw new HttpError(400, 'invalid', `${key} は文字列で指定してください`);
+        } else if (key === 'vapidPrivateKey') {
+          // 空文字は「変更なし」、nullで削除 (Googleシークレットと同じ方式)
+          if (value === null) db.settings.vapidPrivateKey = '';
+          else if (typeof value === 'string') {
+            if (value !== '') db.settings.vapidPrivateKey = value.trim();
+          } else {
+            throw new HttpError(400, 'invalid', 'vapidPrivateKey は文字列で指定してください');
+          }
         }
       }
       store.save();
       return sendJson(res, 200, { settings: publicSettings() });
+    }
+
+    // admin専用: VAPID鍵ペア生成 (サーバー側で生成して保存、公開鍵のみ返す)
+    if (method === 'POST' && pathname === '/api/admin/push/generate-vapid') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes).catch(() => ({}));
+      const replaced = isVapidConfigured(currentVapid());
+      const keys = generateVapidKeys();
+      db.settings.vapidPublicKey = keys.publicKey;
+      db.settings.vapidPrivateKey = keys.privateKey;
+      if (typeof body.subject === 'string' && body.subject.trim()) {
+        db.settings.vapidSubject = body.subject.trim();
+      }
+      store.save();
+      return sendJson(res, 201, {
+        publicKey: keys.publicKey,
+        replaced,
+        settings: publicSettings(),
+        note: replaced
+          ? '既存の鍵を置き換えました。既存の購読は再購読が必要です'
+          : '鍵を生成して保存しました。次に自分の端末で通知を許可してください',
+      });
+    }
+
+    // admin専用: 自分の購読へテスト送信 (未設定/未購読は理由を明示)
+    if (method === 'POST' && pathname === '/api/admin/push/test') {
+      const auth = authenticate(req);
+      requireAdmin(auth);
+      if (!isVapidConfigured(currentVapid())) {
+        throw new HttpError(503, 'vapid_not_configured',
+          'VAPID鍵が未設定です。先に「鍵を生成」してください');
+      }
+      const subscriptions = db.pushSubscriptions.filter((s) => s.userId === auth.user.id);
+      if (!subscriptions.length) {
+        throw new HttpError(409, 'no_push_subscription',
+          'このアカウントのプッシュ購読がありません。先に自分の端末で通知を許可してください');
+      }
+      const results = await sendPushToSubscriptions(
+        subscriptions,
+        { title: 'Kinomi テスト通知', body: 'プッシュ通知のテストです', type: 'test', url: '/app.html' },
+        { vapid: currentVapid(), ...(opts.pushFetchImpl ? { fetchImpl: opts.pushFetchImpl } : {}) },
+      );
+      const gone = new Set(results.filter((r) => r.gone).map((r) => r.endpoint));
+      if (gone.size) {
+        db.pushSubscriptions = db.pushSubscriptions
+          .filter((s) => !(s.userId === auth.user.id && gone.has(s.endpoint)));
+        store.save();
+      }
+      return sendJson(res, 200, {
+        attempted: results.length,
+        sent: results.filter((r) => r.ok).length,
+        results: results.map((r) => ({
+          ok: r.ok,
+          ...(r.status ? { status: r.status } : {}),
+          ...(r.code ? { code: r.code } : {}),
+          ...(r.error ? { error: r.error } : {}),
+          ...(r.gone ? { gone: true } : {}),
+        })),
+      });
     }
 
     if (method === 'GET' && pathname === '/api/admin/users') {
@@ -1009,6 +1320,7 @@ export function createServer(options = {}) {
             maxItemBytes: opts.libraryMaxItemBytes,
             maxPerUser: opts.libraryMaxPerUser,
           },
+          pushSubscriptions: { count: mine(db.pushSubscriptions).length },
           databaseFileBytes: store.fileSize(),
         },
       });

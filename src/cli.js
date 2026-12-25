@@ -14,6 +14,10 @@ import { connectGoogle, googleDigest, startGoogleWatch, isGoogleConnected, googl
 import { exec } from 'node:child_process';
 import { runTask } from './agent.js';
 import { createKeepAwake, normalizeKeepAwake } from './keepawake.js';
+import { createSchedulerStore, describeSchedule } from './scheduler.js';
+import { createReminderStore, parseReminderText } from './reminders.js';
+import { notify } from './notify.js';
+import { createMacroStore, runMacro } from './macro.js';
 
 function parseArgs(argv) {
   const opts = { instruction: [] };
@@ -38,6 +42,18 @@ function parseArgs(argv) {
     else if (a === '--chat') opts.route = 'chat';
     else if (a === '--workflow') opts.route = 'workflow';
     else if (a === '--no-chat') opts.noChat = true;
+    else if (a === '--cron') opts.cron = argv[++i];
+    else if (a === '--at') opts.at = argv[++i];
+    else if (a === '--daily') opts.daily = argv[++i];
+    else if (a === '--weekly') opts.weekly = argv[++i];
+    else if (a === '--time') opts.time = argv[++i];
+    else if (a === '--task') opts.task = argv[++i];
+    else if (a === '--macro') opts.macro = argv[++i];
+    else if (a === '--reminder') opts.reminder = argv[++i];
+    else if (a === '--channels') opts.channels = argv[++i];
+    else if (a === '--missed') opts.missed = argv[++i];
+    else if (a === '--name') opts.name = argv[++i];
+    else if (a === '--repeat') opts.repeat = argv[++i];
     else if (a === '--office') opts.office = true;
     else if (a === '--pdf') opts.pdf = true;
     else if (a === '--out') opts.out = argv[++i];
@@ -48,7 +64,7 @@ function parseArgs(argv) {
 }
 
 const argv = process.argv.slice(2);
-const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch', 'google-drive-list', 'google-download', 'google-sheet-read'].includes(argv[0]) ? argv.shift() : null;
+const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch', 'google-drive-list', 'google-download', 'google-sheet-read', 'schedule-add', 'schedule-list', 'schedule-remove', 'schedule-run', 'remind-add', 'notify-test'].includes(argv[0]) ? argv.shift() : null;
 if (subcommand === 'google-auth') { const i = argv.indexOf('--workspace'); if (i >= 0) argv[i] = '--workspace-scope'; }
 const opts = parseArgs(argv);
 const config = loadConfig();
@@ -86,6 +102,124 @@ if (subcommand === 'queue-list') {
   const q = createTaskQueue(queueFile);
   for (const t of q.list()) console.log(`${t.status}\t${t.id}\t${t.instruction}`);
   process.exit(0);
+}
+const scheduleFile = path.join(path.dirname(configPath()), 'schedules.json');
+const remindersFile = path.join(path.dirname(configPath()), 'reminders.json');
+
+function printNotifyResults(results) {
+  for (const r of results) {
+    console.log(`${r.channel}: ${r.ok ? '送信OK' : r.skipped ? `スキップ（${r.reason}）` : `失敗（${r.error || r.reason || '不明'}）`}`);
+  }
+}
+
+if (subcommand === 'schedule-add') {
+  const schedule = opts.cron ? { type: 'cron', expr: opts.cron }
+    : opts.at ? { type: 'once', at: opts.at }
+      : opts.daily ? { type: 'daily', time: opts.daily }
+        : opts.weekly ? { type: 'weekly', time: opts.time || '09:00', days: opts.weekly.split(',').map(Number) }
+          : null;
+  const target = opts.task ? { kind: 'task', instruction: opts.task, workspace: opts.workspace || config.workspace || '' }
+    : opts.macro ? { kind: 'macro', macroName: opts.macro }
+      : opts.reminder ? { kind: 'reminder', title: opts.reminder, channels: opts.channels }
+        : null;
+  if (!schedule || !target) {
+    console.error('使い方: schedule-add (--cron "0 9 * * 1-5" | --at ISO日時 | --daily HH:MM | --weekly 1,3,5 --time HH:MM)');
+    console.error('                    (--task "指示文" | --macro 名前 | --reminder "タイトル" [--channels push,email,webhook,alarm])');
+    console.error('                    [--name 名前] [--missed skip|run-once]');
+    process.exit(1);
+  }
+  try {
+    const item = createSchedulerStore(scheduleFile).add({
+      name: opts.name || '', target, schedule, missed: opts.missed || 'skip',
+    });
+    console.log(`スケジュール登録: ${item.id} ${describeSchedule(item.schedule)} 次回 ${new Date(item.nextRunAt).toLocaleString('ja-JP')}`);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+if (subcommand === 'schedule-list') {
+  for (const s of createSchedulerStore(scheduleFile).list()) {
+    const label = s.name || s.target.instruction || s.target.macroName || s.target.title;
+    console.log(`${s.enabled ? '有効' : '無効'}\t${s.id}\t${describeSchedule(s.schedule)}\t次回 ${s.nextRunAt ? new Date(s.nextRunAt).toLocaleString('ja-JP') : '-'}\t${s.target.kind}: ${label}`);
+  }
+  process.exit(0);
+}
+if (subcommand === 'schedule-remove') {
+  const id = opts.instruction.split(' ')[0];
+  if (!id) { console.error('使い方: schedule-remove <id>'); process.exit(1); }
+  console.log(createSchedulerStore(scheduleFile).remove(id) ? `削除: ${id}` : `見つかりません: ${id}`);
+  process.exit(0);
+}
+if (subcommand === 'schedule-run') {
+  // due分を1回だけ処理する（常駐ポーラーは別途）。taskはキューへ投入、macroは即実行、reminderは通知。
+  const store = createSchedulerStore(scheduleFile);
+  const results = await store.processDue({
+    execute: async (schedule) => {
+      const t = schedule.target;
+      if (t.kind === 'task') {
+        const item = createTaskQueue(queueFile).enqueue({
+          instruction: t.instruction,
+          workspace: t.workspace || config.workspace || process.cwd(),
+        });
+        console.log(`キュー投入: ${item.id} ${t.instruction}`);
+      } else if (t.kind === 'macro') {
+        const macroFile = path.join(path.dirname(configPath()), 'macros.json');
+        const macro = createMacroStore(macroFile).get(t.macroName);
+        if (!macro) throw new Error(`マクロが見つかりません: ${t.macroName}`);
+        const result = await runMacro(macro, { params: t.params || {} });
+        if (!result.ok) throw new Error(result.error || 'マクロ実行失敗');
+      } else {
+        printNotifyResults(await notify(
+          { title: `リマインド: ${t.title}`, body: t.body || '', channels: t.channels, event: 'reminder.due' },
+          config));
+      }
+    },
+  });
+  if (!results.length) console.log('実行対象はありません');
+  for (const r of results) console.log(`${r.status}\t${r.id}${r.missed ? '（取りこぼし分）' : ''}${r.error ? `\t${r.error}` : ''}`);
+  process.exit(results.some((r) => r.status === 'failed') ? 2 : 0);
+}
+if (subcommand === 'remind-add') {
+  // 例: remind-add "明日9時に免許更新" [--channels push,email] / remind-add "免許更新" --at 2026-12-26T09:00 [--repeat daily|weekly]
+  let title = opts.instruction;
+  let dueAt = opts.at;
+  if (!dueAt) {
+    const parsed = parseReminderText(opts.instruction);
+    if (!parsed) {
+      console.error('使い方: remind-add "明日9時に免許更新" [--channels push,email,webhook,alarm]');
+      console.error('       remind-add "タイトル" --at ISO日時 [--repeat daily|weekly] [--channels ...]');
+      process.exit(1);
+    }
+    ({ title, dueAt } = parsed);
+  }
+  if (!title) { console.error('タイトルが必要です'); process.exit(1); }
+  const store = createReminderStore(remindersFile);
+  const item = store.add({ title, dueAt, repeat: opts.repeat || 'none' });
+  if (opts.channels) {
+    // reminders.js の add は channels を保持しないため、保存済みJSONへ直接紐付ける。
+    // 注意: 繰り返し完了時に生成される次回分へは channels が引き継がれない。
+    const { normalizeChannels } = await import('./notify.js');
+    const items = JSON.parse(fs.readFileSync(remindersFile, 'utf8'));
+    const saved = items.find((r) => r.id === item.id);
+    if (saved) {
+      saved.channels = normalizeChannels(opts.channels);
+      fs.writeFileSync(remindersFile, JSON.stringify(items, null, 2));
+    }
+  }
+  console.log(`リマインド登録: ${item.id} ${item.title} ${new Date(item.dueAt).toLocaleString('ja-JP')}${opts.channels ? ` [${opts.channels}]` : ''}`);
+  process.exit(0);
+}
+if (subcommand === 'notify-test') {
+  const results = await notify({
+    title: 'Kinomiテスト通知',
+    body: opts.instruction || '通知チャネルの動作確認です。',
+    channels: opts.channels,
+    event: 'notify.test',
+  }, config);
+  printNotifyResults(results);
+  process.exit(results.some((r) => r.ok) ? 0 : 2);
 }
 const workspace = opts.workspace || config.workspace || process.cwd();
 const llm = {
