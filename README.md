@@ -91,6 +91,7 @@ npm test
 - 接続先サーバーの複数登録・切替（Electron／Web／Capacitor・Android共通UI。名前＋URLで追加・編集・削除・切替・接続テスト、既定候補は https://kinomi.enoki.xyz。ログインセッション／デバイストークンはサーバーごとに分離し、切替後はそのサーバーの強制LLM設定を取り直す）
 - 未ログイン使用の許可と新規アカウント追加の許可（admin画面で2トグル表示。未ログイン許可時はログインなしでチャット／タスク実行と強制LLM適用が使え、同期・ライブラリ・ノウハウ・リレー・admin設定にはアクセス不可。新規登録が禁止でもadmin画面から新規アカウントを作成可能）
 - 製作者情報ページ（[web/about.html](web/about.html)。ときえのき／エノキ電気の紹介と寄付歓迎の案内。寄付は任意で特典・優遇は約束しない）
+- リリース配置スクリプト（`release.bat` ワンクリック／`release.sh`／`node tools/release.mjs`。Electron・Android成果物を探してGitHub Releaseへ配置、バージョン被り時はy/nで上書き/中止を選択）
 
 ```bash
 node src/cli.js queue-add "タスク内容" --workspace ./myrepo
@@ -103,6 +104,133 @@ node src/cli.js queue-run --yes   # 夜間ウィンドウ内（既定23:00-07:00
 実機確認が未了のもの: Win32ヘルパーのビルド・操作、Chrome拡張の実Chrome/Native Messaging、
 Dockerでのサーバー起動、Android実機ビルド、STT/TTS実エンジン。Excelのスタイル・画像抽出も未了。
 プッシュ通知（FCM）と二要素認証は未実装（ポーリング前提）。
+
+## ビルド方法
+
+成果物を作ってから、次の「リリース配置」で GitHub Release へ置く流れです。
+
+### Electron（Windows / macOS / Linux アプリ）
+
+開発起動（前提: Node.js 20+）:
+
+```powershell
+npm install
+npm start
+```
+
+配布用インストーラ（exe/msi/AppImage/dmg）のビルドは、現状
+**electron-builder 等のパッケージングツールが未導入**のため、
+そのままでは生成できません。導入する場合は次の手順です
+（導入・実機ビルドは未確認です）:
+
+```powershell
+npm install --save-dev electron-builder
+```
+
+`package.json` に設定とスクリプトを追加します（例）:
+
+```json
+{
+  "scripts": { "dist": "electron-builder" },
+  "build": {
+    "appId": "xyz.enoki.kinomi",
+    "productName": "Kinomi",
+    "files": ["electron/**", "src/**", "web/**", "assets/**", "package.json"],
+    "win": { "target": ["nsis", "msi"] },
+    "mac": { "target": ["dmg"] },
+    "linux": { "target": ["AppImage"] }
+  }
+}
+```
+
+```powershell
+npm run dist
+```
+
+生成先は既定で `dist/` です（リリース配置スクリプトの探索先に含まれます）。
+GUI代理操作を使う場合は、Win32ヘルパー
+（`native/win32-helper/build.ps1`）のビルドと同梱も別途必要です。
+
+### Capacitor / Android アプリ
+
+前提: Node.js 20+、Android Studio（SDK・JDK込み）。
+詳細と注意点（アプリ起動時に `app.html` を開く設定、アラームプラグイン組み込み等）は
+[android/README.md](android/README.md) を参照してください。
+
+```powershell
+cd android
+npm install
+npx cap add android    # 初回のみ。android/android/ にネイティブプロジェクトを生成
+npx cap sync android   # web/ の変更を取り込む（変更のたびに実行）
+npx cap open android   # Android Studio で開く
+```
+
+Android Studio で開いたら、実機/エミュレータへの Run が基本です。
+配布用ファイルは Android Studio の
+「Build > Generate Signed App Bundle / APK」から生成するか、
+コマンドラインでも作れます:
+
+```powershell
+cd android\android
+.\gradlew.bat assembleDebug     # デバッグAPK
+.\gradlew.bat assembleRelease   # リリースAPK（署名設定が無いと未署名）
+.\gradlew.bat bundleRelease     # リリースAAB（Google Play配布用、署名設定が必要）
+```
+
+生成先:
+
+- APK: `android\android\app\build\outputs\apk\debug\app-debug.apk`
+  （release は `apk\release\app-release.apk`）
+- AAB: `android\android\app\build\outputs\bundle\release\app-release.aab`
+
+いずれもリリース配置スクリプトの探索先に含まれます。
+実機ビルド・署名まわりは未確認です。
+
+## リリース配置
+
+Electron（exe/msi/AppImage/dmg）と Android（apk/aab）の成果物を、
+GitHub Release へワンクリックで配置できます。
+
+前提:
+
+- Node.js 20+
+- [gh CLI](https://github.com/cli/cli) をインストールし、`gh auth login` 済みであること
+  （Windows: `winget install GitHub.cli`、macOS: `brew install gh`）。
+  gh が無い場合は、環境変数 `GITHUB_TOKEN`（または `GH_TOKEN`）に
+  リポジトリへの書き込み権限があるトークンを設定すれば API で配置します
+  （トークンの値は表示されません）
+
+手順:
+
+1. Electron / Android をビルドし、成果物を置く
+   （既定の探索先: `dist/`、`release/`、`dist-electron/`、`out/`、
+   `android/android/app/build/outputs/` など。上の「ビルド方法」参照。場所が違う場合は引数で指定できます）
+2. `package.json` の `version` が今回のバージョンになっているか確認する
+   （タグは `vX.Y.Z` として自動で決まります）
+3. 配置する
+   - Windows: `release.bat` をダブルクリック
+   - macOS / Linux: `./release.sh`
+   - 直接実行: `node tools/release.mjs`
+
+実行すると前提チェック → 成果物一覧の表示 → 確認（y/n）→ 配置 → Release URL 表示
+の順に進みます。見つからない成果物や探索先は明示してスキップし、
+1件も見つからない場合はエラーで終了します。
+
+バージョン被り（同じタグの Release が既にある）場合は、
+「既存 Release の資産を上書き（差し替え）しますか？」と y/n で聞きます。
+y で同名資産を差し替え、n で中止します。
+非対話実行（CI など）では安全のため中止するので、
+上書きしたい場合は `--yes` / `--force` を付けてください。
+
+主なオプション（`node tools/release.mjs --help` で全表示）:
+
+```powershell
+node tools/release.mjs --dry-run          # 配置せず対象だけ確認
+node tools/release.mjs --yes              # 確認省略。被り時は上書き
+node tools/release.mjs --draft            # 下書きReleaseとして作成
+node tools/release.mjs path\to\app.apk    # 成果物を直接指定
+node tools/release.mjs --repo owner/repo  # 配置先リポジトリ指定
+```
 
 ## 設計書
 
