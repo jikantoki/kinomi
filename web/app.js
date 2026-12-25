@@ -241,6 +241,8 @@ function refreshConnStatus() {
 let serverStateSeq = 0; // 切替前の取得結果を後から表示しないための世代番号
 let lastPublicSettings = null; // 選択中サーバーの { allowSignup, allowGuestUse }
 let forcedLlmLocked = false; // admin強制LLMでモデル選択が固定されているか
+let forcedLlmConfigured = null; // true=強制LLM設定済み / false=未設定 / null=未確認
+let lastDevices = null; // 直近のデバイス一覧（null=未取得）
 
 function renderServerControls() {
   const server = currentServer();
@@ -259,6 +261,9 @@ function renderServerControls() {
 function resetServerScopedState() {
   currentUser = null;
   lastPublicSettings = null;
+  forcedLlmConfigured = null;
+  lastDevices = null;
+  if (typeof renderLlmSetupBanner === 'function') renderLlmSetupBanner();
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
   $('adminSection').hidden = true;
   renderAdminTabVisibility(false);
@@ -353,6 +358,7 @@ async function refreshForcedLlmStatus(server, seq) {
     }
     if (seq !== serverStateSeq) return;
     if (response.status === 401 || response.status === 403) {
+      forcedLlmConfigured = null;
       setStatus('forcedLlmStatus',
         'LLM強制設定: ログイン後に確認できます（未ログイン使用が許可されていないサーバーでは取得できません）。');
       return;
@@ -360,7 +366,8 @@ async function refreshForcedLlmStatus(server, seq) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json().catch(() => null);
     if (seq !== serverStateSeq) return;
-    if (data?.forced) {
+    if (data?.forced && String(data.baseUrl || '').trim()) {
+      forcedLlmConfigured = true;
       const sel = $('modelSelect');
       if (sel) {
         sel.innerHTML = '';
@@ -375,6 +382,7 @@ async function refreshForcedLlmStatus(server, seq) {
         `LLM強制適用中: ${data.baseUrl || ''} / ${data.model || ''}`
         + `${data.hasApiKey ? '（APIキー設定済み）' : ''}（admin設定により固定）`, 'ok');
     } else {
+      forcedLlmConfigured = false;
       const sel = $('modelSelect');
       if (sel) {
         sel.innerHTML = '<option value="">モデル: 実行デバイスのローカル設定</option>';
@@ -385,10 +393,58 @@ async function refreshForcedLlmStatus(server, seq) {
     }
   } catch (err) {
     if (seq !== serverStateSeq) return;
+    forcedLlmConfigured = null;
     setStatus('forcedLlmStatus',
       `LLM強制設定を取得できませんでした（${err.name === 'AbortError' ? 'タイムアウト' : err.message}）。`, 'err');
   } finally {
     if (typeof renderAuthControls === 'function') renderAuthControls();
+    renderLlmSetupBanner();
+  }
+}
+
+
+// ---- LLM未設定時の設定導線バナー ----
+// admin強制LLMが未設定で、オンラインの実行デバイスも無いと、指示を送っても
+// 返事が来ない。その状態ではチャット上部に設定方法を案内する。
+const LLM_SETUP_GUIDE_ADMIN = 'LLMがまだ設定されていません。管理者は 設定→管理者タブ で'
+  + 'OpenAI互換APIのエンドポイントとモデルを設定してください。'
+  + '実行デバイス側で設定する場合はElectron版Kinomiの設定画面から。';
+const LLM_SETUP_GUIDE_NORMAL = 'LLMがまだ設定されていません。管理者に、設定→管理者タブで'
+  + 'OpenAI互換APIのエンドポイントとモデルを設定するよう依頼してください。'
+  + '実行デバイス側で設定する場合はElectron版Kinomiの設定画面から。';
+
+function hasOnlineExecutor() {
+  return Array.isArray(lastDevices)
+    && lastDevices.some((d) => d.role === 'execution' && d.online);
+}
+
+function llmSetupMissing() {
+  return Boolean(store.token) && forcedLlmConfigured === false
+    && Array.isArray(lastDevices) && !hasOnlineExecutor();
+}
+
+function renderLlmSetupBanner() {
+  const banner = $('llmSetupBanner');
+  if (!banner) return;
+  const show = llmSetupMissing();
+  banner.hidden = !show;
+  if (!show) return;
+  const isAdmin = currentUser?.role === 'admin';
+  $('llmSetupBannerText').textContent = isAdmin
+    ? LLM_SETUP_GUIDE_ADMIN : LLM_SETUP_GUIDE_NORMAL;
+  $('llmSetupOpenAdminBtn').hidden = !isAdmin;
+}
+
+// 送信前チェック。未設定のまま中継へ積んで無反応にしないため、送信を止めて案内する。
+async function ensureLlmReadyForSend() {
+  if (forcedLlmConfigured === null || lastDevices === null) {
+    await refreshServerPublicState().catch(() => {});
+    if (store.token) await refreshDevices().catch(() => {});
+  }
+  renderLlmSetupBanner();
+  if (llmSetupMissing()) {
+    throw new Error(currentUser?.role === 'admin'
+      ? LLM_SETUP_GUIDE_ADMIN : LLM_SETUP_GUIDE_NORMAL);
   }
 }
 
@@ -630,6 +686,7 @@ async function verifySession() {
 function renderAuthView() {
   const loggedIn = Boolean(store.token);
   renderAuthControls();
+  renderLlmSetupBanner();
   const guest = $('sideGuest');
   const accountBox = $('sideAccount');
   if (guest) guest.hidden = loggedIn;
@@ -817,6 +874,7 @@ function logout() {
   // 消すのは選択中サーバーのトークンだけ（他サーバーのログイン状態は保持）。
   store.token = '';
   currentUser = null;
+  lastDevices = null;
   authState = 'out';
   // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
@@ -861,6 +919,8 @@ async function registerThisDevice() {
 async function refreshDevices() {
   const devices = await api('GET', '/api/devices');
   const list = Array.isArray(devices) ? devices : (devices?.devices || []);
+  lastDevices = list;
+  renderLlmSetupBanner();
   $('deviceList').innerHTML = list.length
     ? list.map((d) => `<li class="card">
         <div class="title">${escapeHtml(d.name || d.id)}</div>
@@ -878,6 +938,7 @@ async function refreshDevices() {
 async function sendTask() {
   const instruction = $('instruction').value.trim();
   if (!instruction) throw new Error('指示を入力してください');
+  await ensureLlmReadyForSend();
   const targetDeviceId = $('targetDevice').value || undefined;
   if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
   const lib = await loadMediaLib();
@@ -1063,6 +1124,7 @@ async function refreshAdminSection() {
   const show = lib.canShowAdmin(currentUser);
   $('adminSection').hidden = !show;
   renderAdminTabVisibility(show);
+  renderLlmSetupBanner();
   if (!show) return;
   renderWizard();
   await loadAdminSettings();
@@ -2355,6 +2417,7 @@ $('instruction').addEventListener('keydown', (e) => {
   }
 });
 $('settingsOpenBtn').onclick = () => openSettings();
+$('llmSetupOpenAdminBtn').onclick = () => openSettings('admin');
 document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
   btn.onclick = () => selectSettingsTab(btn.dataset.settingsTab);
 });

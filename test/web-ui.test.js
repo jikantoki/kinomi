@@ -232,3 +232,86 @@ test('設定ボタンは未ログイン無効化の対象外で、ダイアロ�
   assert.doesNotMatch(html, /id="settingsOpenBtn"[^>]*data-auth-required/);
   assert.match(js, /for \(const id of \['notifySection', 'tokenSection'\]\)/);
 });
+
+test('LLM未設定バナー: 要素・案内文・管理者ボタン配線', () => {
+  for (const id of ['llmSetupBanner', 'llmSetupBannerText', 'llmSetupOpenAdminBtn']) {
+    assert.ok(html.includes(`id="${id}"`), `#${id} がある`);
+  }
+  assert.match(html, /id="llmSetupBanner"[^>]*hidden/);
+  assert.match(html, /id="llmSetupOpenAdminBtn"[^>]*hidden[^>]*>管理者設定を開く</);
+  // チャット上部（chatScrollの前）に置く
+  assert.ok(html.indexOf('id="llmSetupBanner"') < html.indexOf('id="chatScroll"'));
+  assert.match(js, /LLMがまだ設定されていません。管理者は 設定→管理者タブ で/);
+  assert.match(js, /OpenAI互換APIのエンドポイントとモデルを設定してください/);
+  assert.match(js, /実行デバイス側で設定する場合はElectron版Kinomiの設定画面から/);
+  // 通常ユーザーには管理者への依頼文
+  assert.match(js, /管理者に、設定→管理者タブで/);
+  assert.match(js, /設定するよう依頼してください/);
+  // 管理者ボタンは設定ダイアログの管理者タブを直接開く
+  assert.match(js, /\$\('llmSetupOpenAdminBtn'\)\.onclick = \(\) => openSettings\('admin'\);/);
+  // 状態変化への追随: 強制LLM取得・デバイス一覧・認証表示・admin判定
+  assert.match(js, /forcedLlmConfigured = true;/);
+  assert.match(js, /forcedLlmConfigured = false;/);
+  assert.match(js, /lastDevices = list;\n  renderLlmSetupBanner\(\);/);
+  assert.match(js, /renderAuthControls\(\);\n  renderLlmSetupBanner\(\);/);
+  // 送信前ガード
+  assert.match(js, /await ensureLlmReadyForSend\(\);/);
+});
+
+test('LLM未設定バナー判定: 未設定かつ実行デバイス不在のときだけ表示', async () => {
+  const start = js.indexOf('const LLM_SETUP_GUIDE_ADMIN');
+  const end = js.indexOf('// 公開設定と強制LLM状態を取り直す');
+  assert.ok(start >= 0 && end > start);
+  const code = js.slice(start, end);
+  const els = {
+    llmSetupBanner: { hidden: true },
+    llmSetupBannerText: { textContent: '' },
+    llmSetupOpenAdminBtn: { hidden: true },
+  };
+  const state = { token: 't', forced: false, devices: [], user: { role: 'admin' } };
+  const factory = new Function('store', 'getForced', 'getDevices', 'getUser', '$',
+    `let forcedLlmConfigured = getForced(); let lastDevices = getDevices();`
+    + `let currentUser = getUser();`
+    + `const refreshServerPublicState = async () => {};`
+    + `const refreshDevices = async () => {};`
+    + `${code}; return { renderLlmSetupBanner, llmSetupMissing, ensureLlmReadyForSend,`
+    + ` set: (f, d, u) => { forcedLlmConfigured = f; lastDevices = d; currentUser = u; } };`);
+  const api2 = factory({ get token() { return state.token; } },
+    () => state.forced, () => state.devices, () => state.user, (id) => els[id]);
+
+  // 未設定＋デバイスなし＋admin → 表示＋ボタンあり
+  api2.renderLlmSetupBanner();
+  assert.equal(els.llmSetupBanner.hidden, false);
+  assert.match(els.llmSetupBannerText.textContent, /管理者は 設定→管理者タブ で/);
+  assert.equal(els.llmSetupOpenAdminBtn.hidden, false);
+  // 送信は止めて案内する
+  await assert.rejects(api2.ensureLlmReadyForSend(), /LLMがまだ設定されていません/);
+
+  // 通常ユーザー → 依頼文のみ、ボタンなし
+  api2.set(false, [], { role: 'normal' });
+  api2.renderLlmSetupBanner();
+  assert.equal(els.llmSetupBanner.hidden, false);
+  assert.match(els.llmSetupBannerText.textContent, /依頼してください/);
+  assert.equal(els.llmSetupOpenAdminBtn.hidden, true);
+
+  // オンライン実行デバイスあり → 出さない
+  api2.set(false, [{ role: 'execution', online: true }], { role: 'admin' });
+  api2.renderLlmSetupBanner();
+  assert.equal(els.llmSetupBanner.hidden, true);
+  await api2.ensureLlmReadyForSend();
+
+  // オフライン実行デバイスのみ → 出す
+  api2.set(false, [{ role: 'execution', online: false }], { role: 'admin' });
+  assert.equal(api2.llmSetupMissing(), true);
+
+  // 強制LLM設定済み → 出さない
+  api2.set(true, [], { role: 'admin' });
+  api2.renderLlmSetupBanner();
+  assert.equal(els.llmSetupBanner.hidden, true);
+  await api2.ensureLlmReadyForSend();
+
+  // 未確認（null）では誤表示しない
+  api2.set(null, null, { role: 'admin' });
+  api2.renderLlmSetupBanner();
+  assert.equal(els.llmSetupBanner.hidden, true);
+});
