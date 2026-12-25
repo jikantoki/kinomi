@@ -315,6 +315,10 @@ function validateNotifySettings(input) {
 
 const ANSWER_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
 const DEFAULT_ANSWER_LANGUAGE = 'ja';
+// 日本語の口調 (v0.24)。回答言語が日本語のときのみ適用。
+// コード内コメント・コミットメッセージは口調に関わらず標準日本語。
+const JAPANESE_TONES = ['keigo', 'tame', 'kansai'];
+const DEFAULT_JAPANESE_TONE = 'keigo';
 
 function validateAnswerLanguage(input) {
   const language = isPlainObject(input) ? input.language : input;
@@ -325,9 +329,30 @@ function validateAnswerLanguage(input) {
   return language;
 }
 
+function validateJapaneseTone(input) {
+  const tone = isPlainObject(input) ? input.japaneseTone : input;
+  if (typeof tone !== 'string' || !JAPANESE_TONES.includes(tone)) {
+    throw new HttpError(400, 'invalid',
+      `japaneseTone は ${JAPANESE_TONES.join(' / ')} のいずれかで指定してください`);
+  }
+  return tone;
+}
+
 function publicAnswerLanguage(stored) {
   return ANSWER_LANGUAGES.includes(stored?.language)
     ? stored.language : DEFAULT_ANSWER_LANGUAGE;
+}
+
+function publicJapaneseTone(stored) {
+  return JAPANESE_TONES.includes(stored?.japaneseTone)
+    ? stored.japaneseTone : DEFAULT_JAPANESE_TONE;
+}
+
+function publicLanguageSettings(stored) {
+  return {
+    language: publicAnswerLanguage(stored),
+    japaneseTone: publicJapaneseTone(stored),
+  };
 }
 
 // ---------- 週次トークン使用量 (v0.21) ----------
@@ -1076,23 +1101,37 @@ export function createServer(options = {}) {
       const auth = authenticate(req);
       requireSession(auth);
       const stored = db.userLanguages.find((n) => n.userId === auth.user.id);
-      return sendJson(res, 200, { language: publicAnswerLanguage(stored) });
+      return sendJson(res, 200, publicLanguageSettings(stored));
     }
 
     if (method === 'PUT' && pathname === '/api/me/language') {
       const auth = authenticate(req);
       requireSession(auth);
       const body = await readJsonBody(req, opts.maxBodyBytes);
-      const language = validateAnswerLanguage(body);
+      // 後方互換: language のみのPUT（従来）も、japaneseTone のみのPUTも受け付ける。
+      // どちらか一方は必須で、指定された項目だけを更新する。
+      const hasLanguage = isPlainObject(body) && body.language !== undefined;
+      const hasTone = isPlainObject(body) && body.japaneseTone !== undefined;
+      if (!hasLanguage && !hasTone) {
+        throw new HttpError(400, 'invalid',
+          `language は ${ANSWER_LANGUAGES.join(' / ')}、japaneseTone は ${JAPANESE_TONES.join(' / ')} のいずれかで指定してください`);
+      }
+      const language = hasLanguage ? validateAnswerLanguage(body) : undefined;
+      const japaneseTone = hasTone ? validateJapaneseTone(body) : undefined;
       let stored = db.userLanguages.find((n) => n.userId === auth.user.id);
       if (!stored) {
-        stored = { userId: auth.user.id, language };
+        stored = {
+          userId: auth.user.id,
+          language: DEFAULT_ANSWER_LANGUAGE,
+          japaneseTone: DEFAULT_JAPANESE_TONE,
+        };
         db.userLanguages.push(stored);
       }
-      stored.language = language;
+      if (language !== undefined) stored.language = language;
+      if (japaneseTone !== undefined) stored.japaneseTone = japaneseTone;
       stored.updatedAt = Date.now();
       store.save();
-      return sendJson(res, 200, { language: publicAnswerLanguage(stored) });
+      return sendJson(res, 200, publicLanguageSettings(stored));
     }
 
     // --- 週次トークン使用量 (v0.21) ---

@@ -100,7 +100,7 @@
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.23</small></div>
+    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.24</small></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
       <div class="folder-bar">
@@ -191,6 +191,13 @@
       <option value="ko">한국어</option>
       <option value="auto">自動（指示の言語に合わせる）</option>
     </select>
+    <label>日本語の口調（回答言語が日本語のときのみ）</label>
+    <select id="japaneseTone">
+      <option value="keigo">敬語</option>
+      <option value="tame">タメ口</option>
+      <option value="kansai">関西弁</option>
+    </select>
+    <div style="font-size:11.5px;color:var(--sub);margin-top:3px">口調は回答・雑談・コマンド説明に適用されます。コード内コメントとコミットメッセージは、口調に関わらず標準日本語で作成されます。</div>
     <label>STTコマンド（音声添付の文字起こし用。{file} が音声ファイルパスに置換されます）</label>
     <input id="sttCommand" placeholder="例: sherpa-onnx-offline --tokens=... {file}">
     <div style="font-size:11.5px;color:var(--sub);margin-top:3px">空欄の場合は文字起こしせず、その旨を指示に含めます。音声ファイルは文字起こし（言語への変換）のみ対応。音楽の理解・生成はできません</div>

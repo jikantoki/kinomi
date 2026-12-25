@@ -173,6 +173,9 @@ async function init() {
   $('sttCommand').value = config.stt?.command || config.voice?.sttCommand || '';
   $('answerLanguage').value = ['ja', 'en', 'zh', 'ko', 'auto'].includes(config.language)
     ? config.language : 'ja';
+  $('japaneseTone').value = ['keigo', 'tame', 'kansai'].includes(config.japaneseTone)
+    ? config.japaneseTone : 'keigo';
+  syncJapaneseToneEnabled();
   config.keepAwake = { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(config.keepAwake || {}) };
   $('keepAwakeEnabled').checked = config.keepAwake.enabled;
   $('keepAwakeDisplay').checked = config.keepAwake.preventDisplaySleep;
@@ -187,7 +190,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.23。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.24。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -199,6 +202,12 @@ $('pick').onclick = async () => {
   if (!taskFolder) await setTaskFolder(dir, { remember: false });
   else renderTaskFolder();
 };
+
+function syncJapaneseToneEnabled() {
+  // 口調は回答言語が日本語のときだけ有効。
+  $('japaneseTone').disabled = $('answerLanguage').value !== 'ja';
+}
+$('answerLanguage').onchange = syncJapaneseToneEnabled;
 
 async function saveConfigFromForm(showMessage = true) {
   config.llm = { baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim(), apiKey: $('apiKey').value };
@@ -216,6 +225,7 @@ async function saveConfigFromForm(showMessage = true) {
   };
   config.stt = { ...(config.stt || {}), command: $('sttCommand').value.trim() };
   config.language = $('answerLanguage').value;
+  config.japaneseTone = $('japaneseTone').value;
   config.keepAwake = {
     enabled: $('keepAwakeEnabled').checked,
     preventDisplaySleep: $('keepAwakeDisplay').checked,

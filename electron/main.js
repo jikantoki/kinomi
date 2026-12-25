@@ -236,13 +236,16 @@ async function captureDesktop(workspace) {
 // keepAwakeStatus は保存対象ではない一時情報。preloadを増やさず既存IPCに載せて返す。
 const ANSWER_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
 const normalizeLanguage = (v) => (ANSWER_LANGUAGES.includes(v) ? v : 'ja');
+const JAPANESE_TONES = ['keigo', 'tame', 'kansai'];
+const normalizeJapaneseTone = (v) => (JAPANESE_TONES.includes(v) ? v : 'keigo');
 ipcMain.handle('config:get', () => {
   const config = loadConfig();
-  return { ...config, language: normalizeLanguage(config.language), keepAwakeStatus: keepAwakeStatus(), platformInfo, platformSummary: formatPlatform(platformInfo) };
+  return { ...config, language: normalizeLanguage(config.language), japaneseTone: normalizeJapaneseTone(config.japaneseTone), keepAwakeStatus: keepAwakeStatus(), platformInfo, platformSummary: formatPlatform(platformInfo) };
 });
 ipcMain.handle('config:save', (_e, config) => {
   const { keepAwakeStatus: _ignored, platformInfo: _ignoredPlatform, platformSummary: _ignoredSummary, ...rest } = config || {};
   rest.language = normalizeLanguage(rest.language);
+  rest.japaneseTone = normalizeJapaneseTone(rest.japaneseTone);
   saveConfig(rest);
   return applyKeepAwake(); // 設定変更を即反映し、現在の状態を返す
 });
@@ -421,6 +424,7 @@ async function startTask(payload) {
     alarm: config.alarm,
     chatPassthrough: config.chatPassthrough,
     language: normalizeLanguage(config.language),
+    japaneseTone: normalizeJapaneseTone(config.japaneseTone),
     platformInfo,
     hasAttachments: attachments.length > 0,
     history: Array.isArray(request.history) ? request.history : [],

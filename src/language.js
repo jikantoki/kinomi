@@ -11,6 +11,45 @@ export const LANGUAGE_NAMES = {
 
 export const SUPPORTED_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
 
+// 日本語の口調（回答言語が日本語のときのみ適用）。
+// コード内コメント・コミットメッセージには適用せず、標準日本語で書く（agent側で明記）。
+export const JAPANESE_TONES = ['keigo', 'tame', 'kansai'];
+export const DEFAULT_JAPANESE_TONE = 'keigo';
+
+export const JAPANESE_TONE_NAMES = {
+  keigo: '敬語',
+  tame: 'タメ口',
+  kansai: '関西弁',
+};
+
+// 口調ごとの具体的な書き方。弱いモデルでも真似しやすいよう例を添える。
+const JAPANESE_TONE_STYLES = {
+  keigo: '丁寧な敬語（です・ます調）で書く。例:「修正しました。テストも通っています」',
+  tame: 'くだけたタメ口（常体・話し言葉）で書く。敬語は使わない。例:「直したよ。テストも通ってる」',
+  kansai: '関西弁で書く（〜やで、〜やねん、〜してん、ほんま、めっちゃ等を自然に使う）。例:「直しといたで。テストも通ってるねん」',
+};
+
+// 設定値・API入力を正規化する。未知の値は既定の 'keigo' に倒す。
+export function normalizeJapaneseTone(value) {
+  if (typeof value !== 'string') return DEFAULT_JAPANESE_TONE;
+  const v = value.trim().toLowerCase();
+  if (v === 'keigo' || v === '敬語' || v === 'polite' || v === 'formal') return 'keigo';
+  if (v === 'tame' || v === 'タメ口' || v === 'タメ' || v === 'casual' || v === 'plain') return 'tame';
+  if (v === 'kansai' || v === '関西弁' || v === '関西' || v === 'kansaiben') return 'kansai';
+  return DEFAULT_JAPANESE_TONE;
+}
+
+export function japaneseToneName(tone) {
+  return JAPANESE_TONE_NAMES[normalizeJapaneseTone(tone)];
+}
+
+// 口調の指示文。回答言語が日本語でない場合は空（適用しない）。
+export function japaneseToneInstruction(lang, tone) {
+  if (normalizeLanguage(lang) !== 'ja') return '';
+  const t = normalizeJapaneseTone(tone);
+  return `- 日本語の口調は${JAPANESE_TONE_NAMES[t]}にする。${JAPANESE_TONE_STYLES[t]}`;
+}
+
 // 設定値・CLI引数を正規化する。未知の値は既定の 'ja' に倒す。
 export function normalizeLanguage(value) {
   if (typeof value !== 'string') return 'ja';
@@ -110,8 +149,14 @@ export function needsTranslation(text, targetLang) {
 }
 
 // システムプロンプトへ足す回答言語の指示。autoなら空。
-export function languageInstruction(lang) {
+// 日本語のときは口調（敬語/タメ口/関西弁）も含める。
+// 口調は回答・雑談・コマンド説明/意図などのユーザー向け文面にだけ適用し、
+// コード内コメント・コミットメッセージは標準日本語のまま（agent側で別途明記）。
+export function languageInstruction(lang, japaneseTone = DEFAULT_JAPANESE_TONE) {
   const target = normalizeLanguage(lang);
   if (target === 'auto') return '';
-  return `\n\n回答言語:\n- 回答は必ず${languageName(target)}で書く。ユーザーの入力やエラーログ・引用が他言語でも、説明・要約・報告は${languageName(target)}にする\n- コード・コマンド・パス・URL・固有名詞・数値は翻訳せずそのまま書く`;
+  const toneLine = japaneseToneInstruction(target, japaneseTone);
+  return `\n\n回答言語:\n- 回答は必ず${languageName(target)}で書く。ユーザーの入力やエラーログ・引用が他言語でも、説明・要約・報告は${languageName(target)}にする`
+    + (toneLine ? `\n${toneLine}` : '')
+    + `\n- コード・コマンド・パス・URL・固有名詞・数値は翻訳せずそのまま書く`;
 }

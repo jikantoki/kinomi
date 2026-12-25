@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
-import { normalizeLanguage } from './language.js';
+import { normalizeLanguage, normalizeJapaneseTone } from './language.js';
 
 export const DEFAULT_CONFIG = {
   llm: {
@@ -13,6 +13,9 @@ export const DEFAULT_CONFIG = {
   workspace: '',
   // 回答言語（ユーザー毎）。'ja'|'en'|'zh'|'ko'|'auto'。autoは翻訳チェックなし。
   language: 'ja',
+  // 日本語の口調。'keigo'（敬語、既定）|'tame'（タメ口）|'kansai'（関西弁）。
+  // 回答言語が日本語のときのみ適用。コメント/コミットメッセージは標準日本語のまま。
+  japaneseTone: 'keigo',
   maxSteps: 60,
   // 週間トークン上限。null=無限（既定）。数値を入れると超過時に新規タスクを拒否する。
   weeklyTokenLimit: null,
@@ -55,6 +58,7 @@ export function loadConfig(file = configPath()) {
       llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
       weeklyTokenLimit: normalizeWeeklyTokenLimit(raw.weeklyTokenLimit),
       language: normalizeLanguage(raw.language),
+      japaneseTone: normalizeJapaneseTone(raw.japaneseTone),
       webhooks: raw.webhooks || [],
       webhookPermissions: raw.webhookPermissions || {},
       github: { token: '', repo: '', ...(raw.github || {}) },

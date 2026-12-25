@@ -963,20 +963,36 @@ async function saveNotifySettings() {
   log('通知設定を保存');
 }
 
+function syncJapaneseToneEnabled() {
+  // 口調は回答言語が日本語のときだけ有効。それ以外は選べない表示にする。
+  const enabled = $('answerLanguage').value === 'ja';
+  $('japaneseTone').disabled = !enabled;
+  return enabled;
+}
+
 async function loadAnswerLanguage() {
   const result = await api('GET', '/api/me/language');
   const language = ['ja', 'en', 'zh', 'ko', 'auto'].includes(result?.language)
     ? result.language : 'ja';
+  const japaneseTone = ['keigo', 'tame', 'kansai'].includes(result?.japaneseTone)
+    ? result.japaneseTone : 'keigo';
   $('answerLanguage').value = language;
+  $('japaneseTone').value = japaneseTone;
+  syncJapaneseToneEnabled();
   return language;
 }
 
 async function saveAnswerLanguage() {
   const language = $('answerLanguage').value;
-  const result = await api('PUT', '/api/me/language', { language });
+  const japaneseTone = $('japaneseTone').value;
+  syncJapaneseToneEnabled();
+  const result = await api('PUT', '/api/me/language', { language, japaneseTone });
   $('answerLanguage').value = result?.language || language;
-  setStatus('languageStatus', '回答言語を保存しました', 'ok');
-  log(`回答言語を保存: ${$('answerLanguage').value}`);
+  $('japaneseTone').value = ['keigo', 'tame', 'kansai'].includes(result?.japaneseTone)
+    ? result.japaneseTone : japaneseTone;
+  syncJapaneseToneEnabled();
+  setStatus('languageStatus', '回答言語・口調を保存しました', 'ok');
+  log(`回答言語を保存: ${$('answerLanguage').value} / 口調: ${$('japaneseTone').value}`);
 }
 
 async function currentPushSubscription() {
@@ -1270,6 +1286,7 @@ $('notifyReloadBtn').onclick = guard('notifyStatus', async () => {
   await loadAnswerLanguage();
 });
 $('answerLanguage').onchange = guard('languageStatus', saveAnswerLanguage);
+$('japaneseTone').onchange = guard('languageStatus', saveAnswerLanguage);
 $('scheduleAddBtn').onclick = guard('scheduleStatus', addScheduleItem);
 $('adminPushGenerateBtn').onclick = guard('adminPushGenerateStatus', generateVapid);
 $('adminPushSaveBtn').onclick = guard('adminPushStatus', savePushSettings);

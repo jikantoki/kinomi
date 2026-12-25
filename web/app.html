@@ -233,6 +233,13 @@
       <option value="ko">한국어</option>
       <option value="auto">自動（指示の言語に合わせる）</option>
     </select>
+    <label for="japaneseTone">日本語の口調（回答言語が日本語のときのみ）</label>
+    <select id="japaneseTone">
+      <option value="keigo">敬語</option>
+      <option value="tame">タメ口</option>
+      <option value="kansai">関西弁</option>
+    </select>
+    <p class="status">口調は回答・雑談・コマンド説明に適用されます。コード内コメントとコミットメッセージは、口調に関わらず標準日本語で作成されます。</p>
     <div class="row">
       <span id="languageStatus" class="status"></span>
     </div>

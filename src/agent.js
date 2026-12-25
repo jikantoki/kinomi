@@ -10,7 +10,10 @@ import { fireWebhooks } from './webhook.js';
 import { ringAlarm } from './alarm.js';
 import { createGuiClient } from './gui.js';
 import { classifyInstruction } from './router.js';
-import { normalizeLanguage, languageName, languageInstruction, detectLanguage, needsTranslation } from './language.js';
+import {
+  normalizeLanguage, languageName, languageInstruction, detectLanguage, needsTranslation,
+  normalizeJapaneseTone, japaneseToneName, japaneseToneInstruction,
+} from './language.js';
 import { currentPlatform, formatPlatform, platformInstruction } from './platform.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
@@ -54,21 +57,33 @@ const CHAT_SYSTEM_PROMPT = `あなたはKinomi、自宅で動くAIエージェ�
 
 ${HONESTY_RULES}`;
 
-// コマンド説明（description）の言語もユーザーの回答言語設定に合わせる。
-function commandDescriptionInstruction(language) {
+// コマンド説明（description）の言語・口調もユーザーの回答言語設定に合わせる。
+// 承認プロンプトにもそのまま表示されるため、意図が伝わる文にする。
+// 一方コミットメッセージは口調を適用せず、履歴形式優先・無ければ標準日本語（日本語指定時）。
+function commandDescriptionInstruction(language, japaneseTone = 'keigo') {
   const target = normalizeLanguage(language);
   const lang = target === 'auto' ? 'ユーザーの指示文の言語' : languageName(target);
-  return `\n- run_command の description は${lang}で、何をするコマンドか・意図が分かる1文で書く`
+  const toneLine = japaneseToneInstruction(target, japaneseTone);
+  const commitLang = target === 'ja'
+    ? '純粋な標準日本語（敬語/タメ口/関西弁などの口調は付けない）'
+    : lang;
+  return `\n- run_command の description は${lang}で、何をするコマンドか・意図が分かる1文で書く（承認プロンプトにも表示される）`
+    + (toneLine ? `\n- description の口調も回答と同じにする。${toneLine.replace(/^- /, '')}` : '')
     + '\n- コミットメッセージは、過去のコミット履歴があればその記載方法（言語・形式・prefix等）に合わせ、'
-    + `履歴が無ければ${lang}で作成する。コミット前に必ず git log --oneline -20`
+    + `履歴が無ければ${commitLang}で作成する。日本語で書く場合も口調設定に関わらず標準日本語にし、関西弁やタメ口にしない。コミット前に必ず git log --oneline -20`
     + '（description:「過去のコミットメッセージの形式を確認する」）で形式を確認してからコミットする';
 }
 
 // コード内コメントの言語もユーザーの回答言語設定に合わせる。
+// ただし日本語の口調設定は適用せず、純粋な標準日本語で書く
+// （関西弁・タメ口のコメントやコミットメッセージは成果物に残さない）。
 function commentLanguageInstruction(language) {
   const target = normalizeLanguage(language);
   if (target === 'auto') {
-    return '\n- コード内のコメント・ドキュメントコメントは、ユーザーの指示文の言語に合わせて書く。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する';
+    return '\n- コード内のコメント・ドキュメントコメントは、ユーザーの指示文の言語に合わせて書く。日本語で書く場合は口調設定に関わらず純粋な標準日本語にし、関西弁やタメ口にしない。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する';
+  }
+  if (target === 'ja') {
+    return '\n- コード内のコメント・ドキュメントコメントは純粋な標準日本語で書く。回答の口調設定（敬語/タメ口/関西弁）に関わらず、関西弁やタメ口にしない。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する';
   }
   return `\n- コード内のコメント・ドキュメントコメントは${languageName(target)}で書く。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する`;
 }
@@ -198,9 +213,11 @@ export function createTaskState(instruction) {
 // 最終回答が指定言語でなければ、LLMに翻訳だけを依頼するワークフロー。
 // エラーログだけ貼ると英語で返ってきがちなため、プロンプト指示に加えて
 // 出力側でも決定的判定→翻訳で担保する。失敗時は原文のまま＋記録。
-async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit, tokenCtx = null }) {
+async function translateIfNeeded({ state, text, llm, fetchImpl, language, japaneseTone = 'keigo', emit, tokenCtx = null }) {
   const target = normalizeLanguage(language);
+  const tone = normalizeJapaneseTone(japaneseTone);
   state.language = target;
+  state.japaneseTone = tone;
   if (!text || !needsTranslation(text, target)) return text;
   const detected = detectLanguage(text);
   emit?.('translating', { from: detected.lang, to: target });
@@ -212,6 +229,9 @@ async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit, 
         {
           role: 'system',
           content: `あなたは翻訳者です。与えられた文章を${languageName(target)}に翻訳してください。`
+            + (target === 'ja'
+              ? `口調は${japaneseToneName(tone)}にしてください。${japaneseToneInstruction(target, tone).replace(/^- 日本語の口調は[^。]+。/, '')}`
+              : '')
             + '翻訳のみを出力し、説明・前置き・注釈は付けないでください。'
             + 'コードブロック、インラインコード、コマンド、ファイルパス、URL、数値、固有名詞は変更せずそのまま残してください。'
             + 'Markdownの構造（見出し・箇条書き・表）は維持してください。内容の追加・削除・要約はしないでください。',
@@ -238,7 +258,7 @@ async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit, 
 // 雑談素通し: ツールなしでLLMへそのまま渡し、返答をそのまま返す。
 // 検証ゲートは通さない代わりに、状態に「雑談返答」であることを明記する。
 // アラーム・Webhookは鳴らさない（作業完了ではないため）。
-async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', tokenCtx = null }) {
+async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', japaneseTone = 'keigo', tokenCtx = null }) {
   state.kind = 'chat';
   state.routeLabel = '雑談返答';
   state.phase = 'chat';
@@ -256,7 +276,7 @@ async function runChatPassthrough({ state, instruction, llm, fetchImpl, history,
     const message = await chatCompletion({
       ...llm,
       messages: [
-        { role: 'system', content: CHAT_SYSTEM_PROMPT + languageInstruction(language) },
+        { role: 'system', content: CHAT_SYSTEM_PROMPT + languageInstruction(language, japaneseTone) },
         ...past,
         { role: 'user', content: instruction },
       ],
@@ -264,7 +284,7 @@ async function runChatPassthrough({ state, instruction, llm, fetchImpl, history,
     });
     recordTokenUsage(tokenCtx, message);
     const rawText = typeof message.content === 'string' ? message.content : '';
-    const text = await translateIfNeeded({ state, text: rawText, llm, fetchImpl, language, emit, tokenCtx });
+    const text = await translateIfNeeded({ state, text: rawText, llm, fetchImpl, language, japaneseTone, emit, tokenCtx });
     state.status = 'chat';
     state.result = { summary: text, unverified: [], kind: 'chat', label: '雑談返答', ...(state.translated ? { translated: true, originalLanguage: state.originalLanguage } : {}) };
     emit('finished', { text });
@@ -296,6 +316,7 @@ export async function runTask({
   hasAttachments = false,
   history = [], // 素通し時に含める会話履歴 [{role:'user'|'assistant', content}]
   language = 'ja', // 回答言語 'ja'|'en'|'zh'|'ko'|'auto'（autoは翻訳チェックなし）
+  japaneseTone = 'keigo', // 日本語の口調 'keigo'|'tame'|'kansai'（日本語回答時のみ）
   weeklyTokenLimit = null, // 週間トークン上限。null=無限（既定）
   tokenUsageFile = null, // 週別集計ファイル。未指定で上限ありなら config 隣の token-usage.json
   reportTokenUsage = null, // 使用量のサーバー報告（注入）。失敗してもタスクは止めない
@@ -303,7 +324,10 @@ export async function runTask({
   now = null, // テスト用の現在時刻注入（Date か () => Date）
   platformInfo = currentPlatform(), // 作業環境のOS/シェル判定（起動時に取得）
 }) {
+  const tone = normalizeJapaneseTone(japaneseTone);
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
+  state.language = normalizeLanguage(language);
+  state.japaneseTone = tone;
   state.platform = {
     os: platformInfo.os,
     arch: platformInfo.arch,
@@ -353,11 +377,11 @@ export async function runTask({
   state.route = routing.route;
   state.routeReason = routing.reason;
   if (routing.route === 'chat') {
-    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, tokenCtx });
+    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, japaneseTone: tone, tokenCtx });
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs, platformInfo });
   const messages = [
-    { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language) + commentLanguageInstruction(language) + commandDescriptionInstruction(language) },
+    { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language, tone) + commentLanguageInstruction(language) + commandDescriptionInstruction(language, tone) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
   const seenCalls = new Map();
@@ -467,7 +491,7 @@ export async function runTask({
       }
       state.status = hasEvidence ? 'completed' : 'completed-unverified';
       const summary = await translateIfNeeded({
-        state, text: call.args.summary || '', llm, fetchImpl, language, emit, tokenCtx,
+        state, text: call.args.summary || '', llm, fetchImpl, language, japaneseTone: tone, emit, tokenCtx,
       });
       state.result = {
         summary, unverified,
