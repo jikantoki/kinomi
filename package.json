@@ -2,7 +2,8 @@
   "author": "エノキ電気 / ENOKI ELECTRONICS",
   "description": "自宅で動くAIエージェント（自宅LLM用コーディングエージェント兼秘書のハーネス）",
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
   },
   "main": "electron/main.js",
   "name": "kinomi",
@@ -10,8 +11,64 @@
     "cli": "node src/cli.js",
     "start": "electron .",
     "test": "node --test",
-    "server": "node server/server.js"
+    "server": "node server/server.js",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win nsis msi",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage",
+    "pack": "electron-builder --dir"
   },
   "type": "module",
-  "version": "0.29.0"
+  "version": "0.29.0",
+  "build": {
+    "appId": "xyz.enoki.kinomi",
+    "productName": "Kinomi",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**",
+      "src/**",
+      "web/**",
+      "assets/**",
+      "package.json",
+      "!web/**/*.b64"
+    ],
+    "extraResources": [
+      {
+        "from": "native/win32-helper",
+        "to": "win32-helper",
+        "filter": [
+          "kinomi-helper.exe"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "msi"
+      ],
+      "icon": "web/icons/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "web/icons/icon-512.png",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "web/icons/icon-512.png",
+      "category": "Utility"
+    }
+  }
 }

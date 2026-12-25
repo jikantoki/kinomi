@@ -22,6 +22,12 @@ export class GuiError extends Error {
 }
 
 export function defaultHelperPath() {
+  // パッケージ版（electron-builder）では extraResources の
+  // resources/win32-helper/kinomi-helper.exe を使う
+  if (process.resourcesPath) {
+    const packaged = path.join(process.resourcesPath, 'win32-helper', 'kinomi-helper.exe');
+    if (existsSync(packaged)) return packaged;
+  }
   const here = path.dirname(fileURLToPath(import.meta.url));
   return path.join(here, '..', 'native', 'win32-helper', 'kinomi-helper.exe');
 }

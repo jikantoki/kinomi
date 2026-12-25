@@ -155,38 +155,33 @@ npm install
 npm start
 ```
 
-配布用インストーラ（exe/msi/AppImage/dmg）のビルドは、現状
-**electron-builder 等のパッケージングツールが未導入**のため、
-そのままでは生成できません。導入する場合は次の手順です
-（導入・実機ビルドは未確認です）:
+配布用インストーラは electron-builder で生成します
+（設定は `package.json` の `build`、appId `xyz.enoki.kinomi`）。
+
+Windowsインストーラー（NSIS exe + MSI）:
 
 ```powershell
-npm install --save-dev electron-builder
+npm install
+# GUI代理操作も同梱する場合は先にヘルパーをビルド（無くてもインストーラーは作れる）
+powershell -ExecutionPolicy Bypass -File native\win32-helper\build.ps1
+npm run dist:win
 ```
 
-`package.json` に設定とスクリプトを追加します（例）:
+成果物は `dist/` に出ます（例: `dist/Kinomi Setup 0.29.0.exe`、`dist/Kinomi 0.29.0.msi`）。
+他OS向けは `npm run dist:mac`（dmg）/ `npm run dist:linux`（AppImage）、
+インストーラーなしの展開確認は `npm run pack`。
 
-```json
-{
-  "scripts": { "dist": "electron-builder" },
-  "build": {
-    "appId": "xyz.enoki.kinomi",
-    "productName": "Kinomi",
-    "files": ["electron/**", "src/**", "web/**", "assets/**", "package.json"],
-    "win": { "target": ["nsis", "msi"] },
-    "mac": { "target": ["dmg"] },
-    "linux": { "target": ["AppImage"] }
-  }
-}
-```
+注意:
 
-```powershell
-npm run dist
-```
-
-生成先は既定で `dist/` です（リリース配置スクリプトの探索先に含まれます）。
-GUI代理操作を使う場合は、Win32ヘルパー
-（`native/win32-helper/build.ps1`）のビルドと同梱も別途必要です。
+- コード署名は未設定のため、Windowsでは初回起動時にSmartScreenの
+  「WindowsによってPCが保護されました」警告が出ます。「詳細情報」→
+  「実行」で起動できます。配布を広げる場合はコード署名証明書が必要です。
+- Win32ヘルパー（`kinomi-helper.exe`）が `native/win32-helper/` にあれば
+  `resources/win32-helper/` へ同梱され、GUI代理操作が使えます。
+  無い場合は同梱されず、その機能だけ使えません（ビルドは落ちません）。
+- 生成後は「リリース配置」スクリプト（`release.bat` / `release.sh`）で
+  `dist/` の成果物をGitHub Releaseへ置けます。
+- Windows実機でのインストーラー生成・インストール確認は未実施です。
 
 ### Capacitor / Android アプリ
 
