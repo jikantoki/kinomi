@@ -128,7 +128,7 @@ test('紹介ページ背景は無彩色グレー', () => {
 });
 
 test('未ログイン時は使えない操作がグレーアウト対象として明示される', () => {
-  for (const id of ['modelSelect', 'newChatBtn', 'settingsOpenBtn', 'logoutBtn',
+  for (const id of ['modelSelect', 'newChatBtn',
     'pollBtn', 'instruction', 'attachBtn', 'targetDevice', 'compactContextBtn',
     'sendTaskBtn', 'imageInput', 'imageDropzone', 'contextEnabled',
     'contextLimit', 'contextThreshold']) {
@@ -217,4 +217,18 @@ test('renderAuthControls: 未ログインで無効化し理由表示、ログイ
 test('履歴ボタンはログイン後に反応する配線がある', () => {
   assert.match(js, /\$\('historyList'\)\.addEventListener\('click'/);
   assert.match(js, /item\.disabled \|\| !store\.token/);
+});
+
+test('保存済みトークンは起動時に検証され、無効なら明示して未ログインへ戻る', () => {
+  assert.match(js, /async function verifySession\(\)/);
+  assert.match(js, /api\('GET', '\/api\/me'\)/);
+  assert.match(js, /保存されていたログインが無効でした/);
+  assert.match(js, /ログイン確認中…/);
+  // app.js読込前の初期表示でもトークン保持者はログイン表示
+  assert.match(html, /保存済みトークンがある場合は、app\.js読込前からログイン表示/);
+});
+
+test('設定ボタンは未ログイン無効化の対象外で、ダイアログ内セクションを表示する', () => {
+  assert.doesNotMatch(html, /id="settingsOpenBtn"[^>]*data-auth-required/);
+  assert.match(js, /for \(const id of \['notifySection', 'tokenSection'\]\)/);
 });

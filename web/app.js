@@ -227,7 +227,8 @@ function refreshConnStatus() {
     store.token ? `ログイン中（${server.name}）` : '',
     store.token ? 'ok' : '');
   const account = $('accountName');
-  if (account) account.textContent = currentUser?.username || server.username || '';
+  if (account) account.textContent = currentUser?.username || server.username
+    || (store.token ? 'ログイン確認中…' : '');
   const top = $('topbarServer');
   if (top) top.textContent = server.name;
   const authName = $('authServerName');
@@ -407,6 +408,7 @@ async function activateCurrentServer() {
   refreshConnStatus();
   await refreshServerPublicState();
   if (!store.token) return;
+  if (!await verifySession()) return;
   startPolling();
   await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
@@ -583,6 +585,48 @@ function renderAuthControls() {
   });
 }
 
+// 保存済みトークンの検証状態。checking の間もログイン表示を維持し、
+// 未ログイン表示へ一瞬戻らないようにする。
+let authState = store.token ? 'checking' : 'out';
+
+async function verifySession() {
+  if (!store.token) { authState = 'out'; renderAuthView(); return false; }
+  authState = 'checking';
+  renderAuthView();
+  const serverId = serverRegistry.activeServerId;
+  try {
+    const me = await api('GET', '/api/me');
+    if (serverId !== serverRegistry.activeServerId) return false;
+    currentUser = me?.user || null;
+    if (currentUser?.username) {
+      saveServerRegistry(setServerSession(serverRegistry, serverId,
+        { username: currentUser.username }));
+    }
+    authState = 'in';
+    refreshConnStatus();
+    return true;
+  } catch (err) {
+    if (serverId !== serverRegistry.activeServerId) return false;
+    if (err.status === 401 || err.status === 403) {
+      // 無効なトークンを残すと「ログイン中なのに使えない」状態になるため消す
+      store.token = '';
+      currentUser = null;
+      authState = 'out';
+      refreshConnStatus();
+      setStatus('loginStatus',
+        '保存されていたログインが無効でした。再度ログインしてください。', 'err');
+      log('保存済みトークンが無効だったため未ログイン表示に戻しました');
+      return false;
+    }
+    // 通信エラーではログアウトさせず、ログイン表示のまま理由を出す
+    authState = 'in';
+    refreshConnStatus();
+    setStatus('connStatus', `ログイン確認に失敗しました（${err.message}）`, 'err');
+    log(`ログイン確認失敗: ${err.message}`);
+    return true;
+  }
+}
+
 function renderAuthView() {
   const loggedIn = Boolean(store.token);
   renderAuthControls();
@@ -635,10 +679,20 @@ function renderAdminTabVisibility(show) {
 
 function openSettings(name = settingsTab) {
   if (!store.token) return; // 未ログインでは設定ダイアログを開かない
+  renderAuthControls();
+  // 取得失敗で hidden のまま残ったセクションも、ダイアログ内では表示する
+  for (const id of ['notifySection', 'tokenSection']) {
+    const section = $(id);
+    if (section) section.hidden = false;
+  }
   selectSettingsTab(name);
   const dlg = $('settingsDialog');
-  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
-  else dlg.setAttribute('open', '');
+  try {
+    if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
+    else dlg.setAttribute('open', '');
+  } catch {
+    dlg.setAttribute('open', '');
+  }
 }
 
 function openDialog(name) {
@@ -705,6 +759,7 @@ async function signup() {
     token, username: result?.user?.username || username,
   }));
   currentUser = result?.user || null;
+  authState = 'in';
   $('signupPassword').value = '';
   $('signupPasswordConfirm').value = '';
   authOverlayOpen = false;
@@ -740,6 +795,7 @@ async function login() {
     username: result?.user?.username || $('username').value.trim(),
   }));
   currentUser = result?.user || null;
+  authState = 'in';
   $('password').value = '';
   refreshConnStatus();
   await refreshServerPublicState().catch(() => {});
@@ -761,6 +817,7 @@ function logout() {
   // 消すのは選択中サーバーのトークンだけ（他サーバーのログイン状態は保持）。
   store.token = '';
   currentUser = null;
+  authState = 'out';
   // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
   $('adminSection').hidden = true;
@@ -2310,11 +2367,14 @@ renderApprovals();
 // 未ログインでも公開設定（未ログイン使用の可否）と強制LLM状態を表示する。
 refreshServerPublicState().catch(() => {});
 if (store.token) {
-  startPolling();
-  refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
+  verifySession().then((ok) => {
+    if (!ok) return;
+    startPolling();
+    refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
   refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
   refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
   refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
-  refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
+    refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
+  });
 }

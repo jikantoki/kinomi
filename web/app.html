@@ -320,13 +320,28 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <button id="serverOpenBtn" class="side-link" type="button">接続先サーバーを変更</button>
     </div>
     <div id="sideAccount" hidden>
-      <button id="settingsOpenBtn" type="button" style="width:100%" data-auth-required>⚙ 設定</button>
+      <button id="settingsOpenBtn" type="button" style="width:100%">⚙ 設定</button>
       <div class="account-line"><span class="avatar" aria-hidden="true"></span>
         <span id="accountName"></span></div>
       <span id="connStatus" class="status"></span>
-      <button id="logoutBtn" type="button" style="width:100%" data-auth-required>ログアウト</button>
+      <button id="logoutBtn" type="button" style="width:100%">ログアウト</button>
     </div>
   </div>
+  <script>
+    // 保存済みトークンがある場合は、app.js読込前からログイン表示にする
+    try {
+      var reg = JSON.parse(localStorage.getItem('kinomi.servers') || 'null');
+      var servers = (reg && reg.servers) || [];
+      var active = servers.find(function (s) { return s.id === reg.activeServerId; }) || servers[0];
+      var hasToken = Boolean((active && active.token) || localStorage.getItem('kinomi.token'));
+      if (hasToken) {
+        document.getElementById('sideGuest').hidden = true;
+        document.getElementById('sideAccount').hidden = false;
+        document.getElementById('accountName').textContent =
+          (active && active.username) || 'ログイン確認中…';
+      }
+    } catch (e) {}
+  </script>
 </aside>
 
 <div class="content" id="content">
