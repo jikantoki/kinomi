@@ -55,3 +55,24 @@ test('app.jsの参照IDがapp.htmlに全て存在し、ID重複がない', () =>
   const refs = new Set([...js.matchAll(/\$\('([A-Za-z0-9_-]+)'\)/g)].map((m) => m[1]));
   for (const id of refs) assert.ok(ids.includes(id), `#${id} が存在する`);
 });
+
+test('サイドバー下部: 未ログイン時はログイン/作成、ログイン時のみログアウト', () => {
+  assert.match(html, /id="sideGuest"/);
+  assert.match(html, /id="sideLoginBtn"[^>]*>ログイン</);
+  assert.match(html, /id="sideSignupBtn"[^>]*>アカウントを作成</);
+  assert.match(html, /id="sideAccount" hidden/);
+  assert.doesNotMatch(html, /id="accountName">未ログイン</);
+  assert.doesNotMatch(html, /id="connStatus"[^>]*>未ログイン</);
+  assert.match(js, /guest\.hidden = loggedIn/);
+  assert.match(js, /accountBox\.hidden = !loggedIn/);
+});
+
+test('紹介ページ背景は無彩色グレー', () => {
+  const landing = fs.readFileSync(path.join(root, 'web/landing.css'), 'utf8');
+  const index = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
+  assert.match(landing, /--bg:#f7f7f8/);
+  assert.match(landing, /--bg:#121214/);
+  assert.doesNotMatch(landing, /--accent-soft:#fde7f3|--accent-soft:#3d1d38/);
+  assert.match(index, /theme-color" media="\(prefers-color-scheme: light\)" content="#f7f7f8"/);
+  assert.match(index, /theme-color" media="\(prefers-color-scheme: dark\)" content="#121214"/);
+});

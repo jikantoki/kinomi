@@ -27,7 +27,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
       --bg:#f7f7f8;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#f0f0f2;--line:#e2e2e6;
       --text:#1a1a1c;--ink:var(--text);--muted:#5c5c62;--sub:var(--muted);
-      --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
+      --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#f0f0f2;--on-accent:#ffffff;
       --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
       --header-bg:rgba(247,247,248,.92);--input-bg:#ffffff;--code-bg:#f0f0f2;--code-text:#1a1a1c;
       --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
@@ -36,7 +36,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
       --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
       --text:#f2f2f3;--muted:#b8b8be;
-      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#242428;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
       --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
@@ -44,7 +44,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     :root[data-theme="dark"]{color-scheme:dark;
       --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
       --text:#f2f2f3;--muted:#b8b8be;
-      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#242428;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
       --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
@@ -128,6 +128,12 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .history-item:hover{background:var(--accent-soft);color:var(--text)}
   .sidebar .side-bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}
   .account-line{display:flex;align-items:center;gap:8px;font-size:13px;padding:4px}
+  .side-bottom [hidden]{display:none!important}
+  .side-guest{display:grid;gap:8px}
+  .side-guest .guest-note{font-size:12.5px;color:var(--muted);line-height:1.6;margin:0}
+  .side-guest button{padding:11px;border-radius:999px;font-weight:700}
+  .side-link{border:0;background:none;color:var(--muted);font-size:12.5px;padding:4px;text-align:center}
+  .side-link:hover{color:var(--text)}
   .avatar{width:28px;height:28px;border-radius:50%;background:var(--brand-gradient);flex:0 0 28px}
   .content{flex:1;min-width:0;overflow-y:auto}
   .content-inner{max-width:880px;margin:0 auto;padding:18px 16px 40px;display:grid;gap:16px}
@@ -302,12 +308,19 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     <button type="button" data-nav="log">ログ</button>
   </nav>
   <div class="side-bottom">
-    <button id="settingsOpenBtn" type="button">⚙ 設定</button>
-    <button id="serverOpenBtn" type="button">接続先サーバー</button>
-    <div class="account-line"><span class="avatar" aria-hidden="true"></span>
-      <span id="accountName">未ログイン</span></div>
-    <span id="connStatus" class="status">未ログイン</span>
-    <button id="logoutBtn" type="button">ログアウト</button>
+    <div id="sideGuest" class="side-guest">
+      <p class="guest-note">ログインすると、履歴・同期・遠隔操作が使えます。</p>
+      <button id="sideLoginBtn" class="primary" type="button">ログイン</button>
+      <button id="sideSignupBtn" type="button">アカウントを作成</button>
+      <button id="serverOpenBtn" class="side-link" type="button">接続先サーバーを変更</button>
+    </div>
+    <div id="sideAccount" hidden>
+      <button id="settingsOpenBtn" type="button" style="width:100%">⚙ 設定</button>
+      <div class="account-line"><span class="avatar" aria-hidden="true"></span>
+        <span id="accountName"></span></div>
+      <span id="connStatus" class="status"></span>
+      <button id="logoutBtn" type="button" style="width:100%">ログアウト</button>
+    </div>
   </div>
 </aside>
 

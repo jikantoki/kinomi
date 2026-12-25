@@ -223,10 +223,10 @@ async function api(method, path, body) {
 function refreshConnStatus() {
   const server = currentServer();
   setStatus('connStatus',
-    store.token ? `ログイン中（${server.name}）` : `未ログイン（${server.name}）`,
+    store.token ? `ログイン中（${server.name}）` : '',
     store.token ? 'ok' : '');
   const account = $('accountName');
-  if (account) account.textContent = currentUser?.username || server.username || '未ログイン';
+  if (account) account.textContent = currentUser?.username || server.username || '';
   const top = $('topbarServer');
   if (top) top.textContent = server.name;
   const authName = $('authServerName');
@@ -524,6 +524,10 @@ function showAuthForm(mode) {
 
 function renderAuthView() {
   const loggedIn = Boolean(store.token);
+  const guest = $('sideGuest');
+  const accountBox = $('sideAccount');
+  if (guest) guest.hidden = loggedIn;
+  if (accountBox) accountBox.hidden = !loggedIn;
   $('authView').hidden = loggedIn && !authOverlayOpen;
   $('authCloseBtn').hidden = !loggedIn;
   if (!loggedIn && authMode === 'choice') showAuthForm('choice');
@@ -532,6 +536,8 @@ function renderAuthView() {
 function renderSignupAvailability(settings) {
   const allowed = !settings || settings.allowSignup;
   $('showSignupBtn').disabled = !allowed;
+  const sideSignup = $('sideSignupBtn');
+  if (sideSignup) sideSignup.disabled = !allowed;
   $('signupBtn').disabled = !allowed;
   $('signupNote').textContent = allowed
     ? '最初のアカウントを作成すると、そのアカウントが管理者になります。作成後は自動でログインして、そのままチャットへ進みます。'
@@ -2137,6 +2143,8 @@ if ('serviceWorker' in navigator) {
 
 // ---- 入口・サイドバー・ダイアログ配線 ----
 $('showLoginBtn').onclick = () => showAuthForm('login');
+$('sideLoginBtn').onclick = () => { authOverlayOpen = false; showAuthForm('login'); renderAuthView(); };
+$('sideSignupBtn').onclick = () => { authOverlayOpen = false; showAuthForm('signup'); renderAuthView(); };
 $('showSignupBtn').onclick = () => showAuthForm('signup');
 $('toSignupBtn').onclick = () => showAuthForm('signup');
 $('toLoginBtn').onclick = () => showAuthForm('login');
