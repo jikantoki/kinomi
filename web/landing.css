@@ -1,8 +1,35 @@
-:root {
-  color-scheme: dark;
-  --bg: #101418; --panel: #1a2129; --line: #2b3542;
-  --text: #e8eef4; --muted: #93a3b3; --accent: #4cc38a;
-}
+/* Kinomiテーマ: アイコンのK字グラデーション(黄→橙→ピンク→紫→青)由来。
+     ライト/ダーク両対応。手動切替(data-theme)があればOS設定より優先する。 */
+  :root{color-scheme:light;
+    --brand-yellow:#ffc400;--brand-orange:#ff7a1a;--brand-pink:#ec2e8c;--brand-purple:#7b2ff7;--brand-blue:#1e88e5;
+    --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
+    --bg:#fff9f4;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#fdf1f7;--line:#ead9e6;
+    --text:#241a2e;--ink:var(--text);--muted:#5d4f6b;--sub:var(--muted);
+    --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
+    --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
+    --header-bg:rgba(255,249,244,.92);--input-bg:#ffffff;--code-bg:#f7eaf3;--code-text:#241a2e;
+    --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
+    --blue:#1565c0;--blue-l:#e3f0fc;--success:#1e7a46;--success-l:#e2f4e9;
+    --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#241a2e;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+    --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+    --text:#f8f1fb;--muted:#cdbad9;
+    --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+    --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+    --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+    --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+    --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}}
+  :root[data-theme="dark"]{color-scheme:dark;
+    --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+    --text:#f8f1fb;--muted:#cdbad9;
+    --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+    --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+    --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+    --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+    --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}
+  .theme-toggle{background:var(--surface-2);color:var(--text);border:1px solid var(--line);
+    border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
 * { box-sizing: border-box; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
@@ -13,28 +40,30 @@ a { color: var(--accent); }
 .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
 header.site {
   border-bottom: 1px solid var(--line);
-  position: sticky; top: 0; background: rgba(16, 20, 24, .92);
+  position: sticky; top: 0; background: var(--header-bg);
   backdrop-filter: blur(6px); z-index: 10;
 }
 header.site .wrap {
   display: flex; align-items: center; gap: 16px; padding-top: 12px; padding-bottom: 12px;
   flex-wrap: wrap;
 }
-.logo { font-size: 20px; font-weight: 700; color: var(--text); text-decoration: none; }
+.logo { display:flex; align-items:center; gap:10px; font-size: 20px; font-weight: 700; color: var(--text); text-decoration: none; }
+.logo img { width:32px; height:32px; border-radius:8px; display:block; }
 nav.site { display: flex; gap: 14px; flex-wrap: wrap; margin-left: auto; align-items: center; }
 nav.site a { color: var(--muted); text-decoration: none; font-size: 14px; }
 nav.site a:hover { color: var(--text); }
 .btn {
   display: inline-block; padding: 10px 20px; border-radius: 10px;
-  border: 1px solid var(--line); background: #243040; color: var(--text);
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
   text-decoration: none; font-weight: 600; font-size: 15px;
 }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #0b1510; }
+.btn.primary { background: var(--btn-gradient); border-color: transparent; color: #fff; }
 .btn.large { padding: 14px 32px; font-size: 17px; border-radius: 12px; }
-nav.site a.btn { color: #0b1510; }
+nav.site a.btn { color: #fff; }
 .hero { padding: 72px 0 56px; text-align: center; }
 .hero .catch {
-  display: inline-block; color: var(--accent); border: 1px solid var(--accent);
+  display: inline-block; color: var(--accent-strong); background: var(--accent-soft);
+  border: 1px solid var(--accent);
   border-radius: 999px; padding: 4px 16px; font-size: 14px; font-weight: 600;
 }
 .hero h1 { font-size: clamp(30px, 6vw, 48px); line-height: 1.35; margin: 20px 0 16px; }
@@ -59,7 +88,7 @@ ol.steps li::before {
   counter-increment: step; content: counter(step);
   position: absolute; left: 20px; top: 18px;
   width: 36px; height: 36px; border-radius: 50%;
-  background: var(--accent); color: #0b1510; font-weight: 700;
+  background: var(--btn-gradient); color: #fff; font-weight: 700;
   display: flex; align-items: center; justify-content: center;
 }
 ol.steps h3 { margin: 0 0 4px; font-size: 16px; }
@@ -82,3 +111,5 @@ footer.site {
 footer.site .wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
 footer.site nav { display: flex; gap: 14px; flex-wrap: wrap; margin-left: auto; }
 footer.site a { color: var(--muted); }
+
+.hero h1 { background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }

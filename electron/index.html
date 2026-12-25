@@ -4,42 +4,80 @@
 <meta charset="UTF-8">
 <title>Kinomi</title>
 <link rel="icon" type="image/png" href="../web/icons/icon-192.png">
+<script>
+// テーマ手動切替の保存値を描画前に反映する(OS設定より優先)
+try{var kinomiTheme=localStorage.getItem('kinomi.theme');
+if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.theme=kinomiTheme;}catch(e){}
+</script>
 <style>
-  :root{--ink:#26312a;--sub:#68756c;--line:#dfe5dc;--bg:#f5f3ec;--card:#fffdf7;--green:#3f7a4e;--green-d:#2c5a39;--green-l:#e5efe2;--amber:#b97a1e;--red:#b04a3a}
+  /* Kinomiテーマ: アイコンのK字グラデーション(黄→橙→ピンク→紫→青)由来。
+       ライト/ダーク両対応。手動切替(data-theme)があればOS設定より優先する。 */
+    :root{color-scheme:light;
+      --brand-yellow:#ffc400;--brand-orange:#ff7a1a;--brand-pink:#ec2e8c;--brand-purple:#7b2ff7;--brand-blue:#1e88e5;
+      --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
+      --bg:#fff9f4;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#fdf1f7;--line:#ead9e6;
+      --text:#241a2e;--ink:var(--text);--muted:#5d4f6b;--sub:var(--muted);
+      --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
+      --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
+      --header-bg:rgba(255,249,244,.92);--input-bg:#ffffff;--code-bg:#f7eaf3;--code-text:#241a2e;
+      --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
+      --blue:#1565c0;--blue-l:#e3f0fc;--success:#1e7a46;--success-l:#e2f4e9;
+      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#241a2e;}
+    @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+      --text:#f8f1fb;--muted:#cdbad9;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}}
+    :root[data-theme="dark"]{color-scheme:dark;
+      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+      --text:#f8f1fb;--muted:#cdbad9;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}
+    .theme-toggle{background:var(--surface-2);color:var(--text);border:1px solid var(--line);
+      border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+    .theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:"Yu Gothic UI","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;font-size:14.5px}
   .app{display:grid;grid-template-columns:1fr 340px;height:100vh}
   .main{display:flex;flex-direction:column;padding:18px 22px;min-width:0}
-  .logo{font-size:24px;font-weight:800;color:var(--green-d)}
+  .logo{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:800;color:var(--accent-strong)}
+  .logo img{width:36px;height:36px;border-radius:9px}
+  .logo .theme-toggle{margin-left:auto}
   .logo small{display:block;font-size:11px;letter-spacing:.18em;color:var(--sub);font-weight:400}
   #log{flex:1;overflow-y:auto;padding:14px 2px}
   .msg{max-width:88%;padding:10px 15px;border-radius:14px;margin:7px 0;line-height:1.65;white-space:pre-wrap;word-break:break-word}
-  .msg.me{margin-left:auto;background:var(--green);color:#fff;border-bottom-right-radius:4px}
-  .msg.ki{background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+  .msg.me{margin-left:auto;background:var(--btn-gradient);color:#fff;border-bottom-right-radius:4px}
+  .msg.ki{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}
   .msg.sys{background:transparent;color:var(--sub);font-size:13px;padding:2px 6px}
   .composer{display:flex;gap:10px}
-  .composer textarea{flex:1;border:1px solid var(--line);border-radius:12px;padding:11px 14px;font:inherit;resize:none;height:52px;background:#fff}
-  button{background:var(--green);color:#fff;border:none;border-radius:10px;padding:0 22px;font:inherit;font-weight:700;cursor:pointer}
-  button:disabled{background:#a9bda6;cursor:default}
-  button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
-  .side{background:#fff;border-left:1px solid var(--line);padding:18px;overflow-y:auto}
+  .composer textarea{flex:1;border:1px solid var(--line);border-radius:12px;padding:11px 14px;font:inherit;resize:none;height:52px;background:var(--input-bg);color:var(--text)}
+  button{background:var(--btn-gradient);color:#fff;border:none;border-radius:10px;padding:0 22px;font:inherit;font-weight:700;cursor:pointer}
+  button:disabled{background:var(--line);color:var(--muted);cursor:default}
+  button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+  .side{background:var(--panel);border-left:1px solid var(--line);padding:18px;overflow-y:auto}
   .side h5{margin:16px 0 8px;font-size:11px;letter-spacing:.18em;color:var(--sub)}
   .side h5:first-child{margin-top:0}
   label{display:block;font-size:12.5px;color:var(--sub);margin:9px 0 3px}
-  input,select{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:13.5px;background:#fff}
+  input,select{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:13.5px;background:var(--input-bg);color:var(--text)}
   .row{display:flex;gap:8px}.row input{flex:1}.row button{padding:0 14px}
   .phase{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
-  .phase span{font-size:11.5px;padding:2px 10px;border-radius:999px;background:#e9ede2;color:var(--sub)}
+  .phase span{font-size:11.5px;padding:2px 10px;border-radius:999px;background:var(--surface-2);color:var(--sub)}
   .phase span.done{background:var(--green-l);color:var(--green-d);font-weight:700}
-  .phase span.now{background:var(--amber);color:#fff;font-weight:700}
+  .phase span.now{background:var(--brand-orange);color:#241a2e;font-weight:700}
   .task{border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-bottom:9px;font-size:13px}
   .task .t{font-weight:700}
   .task .m{color:var(--sub);font-size:12px;margin-top:2px}
-  .approve{border-color:#e3c98f;background:#fdf6e3}
-  .approve .cmd{font-family:Consolas,monospace;background:#fff;border:1px solid #e3c98f;border-radius:8px;padding:7px 10px;font-size:12.5px;margin:8px 0;word-break:break-all}
+  .approve{border-color:var(--amber);background:var(--amber-l)}
+  .approve .cmd{font-family:Consolas,monospace;background:var(--input-bg);border:1px solid var(--amber);border-radius:8px;padding:7px 10px;font-size:12.5px;margin:8px 0;word-break:break-all}
   .approve .btns{display:flex;gap:8px;margin-top:8px}
   .approve .btns button{flex:1;padding:8px 0}
-  .approve .no{background:#fff;border:1px solid var(--line);color:var(--red)}
+  .approve .no{background:var(--card);border:1px solid var(--line);color:var(--red)}
   .count{color:var(--amber);font-weight:700}
   .perm{display:grid;grid-template-columns:1fr 96px;gap:6px 10px;align-items:center;font-size:13px}
   .perm select{padding:4px 6px;font-size:12.5px}
@@ -50,10 +88,10 @@
   #attachments{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   #attachments:empty{display:none}
   .thumb{position:relative;width:76px}
-  .thumb img{width:76px;height:58px;object-fit:cover;border:1px solid var(--line);border-radius:9px;display:block;background:#fff}
+  .thumb img{width:76px;height:58px;object-fit:cover;border:1px solid var(--line);border-radius:9px;display:block;background:var(--card)}
   .thumb .name{font-size:10.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
   .thumb button{position:absolute;top:-7px;right:-7px;width:22px;height:22px;padding:0;border-radius:50%;background:var(--red);line-height:1}
-  .chip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:7px 10px;max-width:100%}
+  .chip{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:7px 10px;max-width:100%}
   .chip .icon{font-size:18px}
   .chip .meta{min-width:0}
   .chip .name{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
@@ -65,21 +103,21 @@
   .capture-actions button{padding:7px 14px}
   .capture-actions label{display:flex;align-items:center;gap:5px;margin:0}
   .capture-actions input{width:auto}
-  #capturePreview{width:100%;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:#fff;display:none}
+  #capturePreview{width:100%;border:1px solid var(--line);border-radius:10px;margin-top:9px;background:var(--card);display:none}
   #captureMeta{font-size:12px;color:var(--sub);margin-top:5px;word-break:break-all}
   .folder-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
   .folder-bar .cur{font-weight:700;word-break:break-all}
   .folder-bar .status{font-size:12px;color:var(--sub)}
   .folder-bar .status.warn{color:var(--red);font-weight:700}
   .folder-bar button{padding:5px 12px;font-size:12.5px}
-  .folder-panel{border:1px solid var(--line);border-radius:12px;background:#fff;padding:10px 12px;margin-bottom:8px;display:none}
+  .folder-panel{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px;margin-bottom:8px;display:none}
   .folder-panel.open{display:block}
   .folder-panel h6{margin:8px 0 5px;font-size:11px;letter-spacing:.14em;color:var(--sub)}
   .folder-panel h6:first-child{margin-top:0}
   .folder-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;font-size:13px}
   .folder-item:hover{background:var(--green-l)}
   .folder-item .path{flex:1;word-break:break-all;cursor:pointer}
-  .folder-item.missing{color:#a8b0a4}
+  .folder-item.missing{color:var(--muted);opacity:.65}
   .folder-item.missing .path{cursor:default;text-decoration:line-through}
   .folder-item button{padding:2px 9px;font-size:12px}
   .folder-item .star{color:var(--amber);font-weight:700}
@@ -89,19 +127,19 @@
   .approve .desc{font-weight:700;margin-top:6px;line-height:1.55}
   .cmd-history{margin-top:9px;border-top:1px solid var(--line);padding-top:7px}
   .cmd-history>summary{cursor:pointer;font-weight:700;font-size:12.5px;color:var(--green-d)}
-  .cmd-entry{border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin-top:7px;background:#fff}
+  .cmd-entry{border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin-top:7px;background:var(--card)}
   .cmd-entry>summary{cursor:pointer;line-height:1.55;word-break:break-word}
-  .cmd-entry.running{border-color:#e3c98f;background:#fdf6e3}
-  .cmd-entry.failed,.cmd-entry.denied{border-color:#e5c4bc}
+  .cmd-entry.running{border-color:var(--amber);background:var(--amber-l)}
+  .cmd-entry.failed,.cmd-entry.denied{border-color:var(--danger)}
   .cmd-entry .elapsed{color:var(--amber);font-weight:700}
   .cmd-entry .cmdline{font-family:Consolas,monospace;font-size:12px;background:var(--bg);border-radius:7px;padding:6px 8px;margin:7px 0;word-break:break-all;white-space:pre-wrap}
-  .cmd-entry pre{font-family:Consolas,monospace;font-size:11.5px;background:#26312a;color:#e8f0e4;border-radius:7px;padding:8px;margin:7px 0 2px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto}
+  .cmd-entry pre{font-family:Consolas,monospace;font-size:11.5px;background:var(--code-bg);color:var(--code-text);border-radius:7px;padding:8px;margin:7px 0 2px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto}
 </style>
 </head>
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo">Kinomi<small>HOME AGENT HARNESS v0.26</small></div>
+    <div class="logo"><img src="../web/icons/icon-192.png" alt=""><span>Kinomi<small>HOME AGENT HARNESS v0.27</small></span><button class="theme-toggle" type="button">テーマ切替</button></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
       <div class="folder-bar">
@@ -210,6 +248,25 @@
     <div id="history"></div>
   </div>
 </div>
+<script>
+// テーマ切替: 現在の実効テーマと逆を保存して適用する
+(function(){
+  var btn=document.querySelector('.theme-toggle'); if(!btn) return;
+  function effective(){
+    var t=document.documentElement.dataset.theme;
+    if(t==='light'||t==='dark') return t;
+    return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  }
+  function label(){ btn.textContent = effective()==='dark' ? 'ライトテーマ' : 'ダークテーマ'; }
+  btn.addEventListener('click',function(){
+    var next = effective()==='dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try{localStorage.setItem('kinomi.theme',next);}catch(e){}
+    label();
+  });
+  label();
+})();
+</script>
 <script src="renderer.js"></script>
 </body>
 </html>

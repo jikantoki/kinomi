@@ -11,7 +11,8 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#101418">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff9f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17101f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -30,6 +31,11 @@
 <meta name="twitter:image" content="https://kinomi.enoki.xyz/ogp.png">
 <meta name="twitter:title" content="Kinomi — 自宅で動くAIエージェント">
 <meta name="twitter:description" content="自宅のLLMで動く、コーディングエージェント兼秘書のハーネスソフト。">
+<script>
+// テーマ手動切替の保存値を描画前に反映する(OS設定より優先)
+try{var kinomiTheme=localStorage.getItem('kinomi.theme');
+if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.theme=kinomiTheme;}catch(e){}
+</script>
 <link rel="stylesheet" href="landing.css">
 <script type="application/ld+json">
 {
@@ -53,13 +59,14 @@
 <body>
 <header class="site">
   <div class="wrap">
-    <a class="logo" href="./">Kinomi</a>
+    <a class="logo" href="./"><img src="/icons/icon-192.png" alt="" width="32" height="32">Kinomi</a>
     <nav class="site" aria-label="サイト内">
       <a href="#features">機能</a>
       <a href="#how">使い方</a>
       <a href="#faq">FAQ</a>
       <a href="https://jikantoki.github.io/kinomi/design.html">設計書</a>
       <a href="https://github.com/jikantoki/kinomi">GitHub</a>
+      <button class="theme-toggle" type="button">テーマ切替</button>
       <a class="btn primary" href="app.html">チャットを開く</a>
     </nav>
   </div>
@@ -219,6 +226,25 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => { /* 登録失敗でも通常表示は続行 */ });
   });
 }
+</script>
+<script>
+// テーマ切替: 現在の実効テーマと逆を保存して適用する
+(function(){
+  var btn=document.querySelector('.theme-toggle'); if(!btn) return;
+  function effective(){
+    var t=document.documentElement.dataset.theme;
+    if(t==='light'||t==='dark') return t;
+    return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  }
+  function label(){ btn.textContent = effective()==='dark' ? 'ライトテーマ' : 'ダークテーマ'; }
+  btn.addEventListener('click',function(){
+    var next = effective()==='dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try{localStorage.setItem('kinomi.theme',next);}catch(e){}
+    label();
+  });
+  label();
+})();
 </script>
 </body>
 </html>

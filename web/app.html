@@ -8,13 +8,50 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#101418">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff9f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17101f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Kinomi">
+<script>
+// テーマ手動切替の保存値を描画前に反映する(OS設定より優先)
+try{var kinomiTheme=localStorage.getItem('kinomi.theme');
+if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.theme=kinomiTheme;}catch(e){}
+</script>
 <style>
-  :root { color-scheme: dark; --bg:#101418; --panel:#1a2129; --line:#2b3542; --text:#e8eef4; --muted:#93a3b3; --accent:#4cc38a; --danger:#e5534b; }
+  /* Kinomiテーマ: アイコンのK字グラデーション(黄→橙→ピンク→紫→青)由来。
+       ライト/ダーク両対応。手動切替(data-theme)があればOS設定より優先する。 */
+    :root{color-scheme:light;
+      --brand-yellow:#ffc400;--brand-orange:#ff7a1a;--brand-pink:#ec2e8c;--brand-purple:#7b2ff7;--brand-blue:#1e88e5;
+      --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
+      --bg:#fff9f4;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#fdf1f7;--line:#ead9e6;
+      --text:#241a2e;--ink:var(--text);--muted:#5d4f6b;--sub:var(--muted);
+      --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
+      --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
+      --header-bg:rgba(255,249,244,.92);--input-bg:#ffffff;--code-bg:#f7eaf3;--code-text:#241a2e;
+      --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
+      --blue:#1565c0;--blue-l:#e3f0fc;--success:#1e7a46;--success-l:#e2f4e9;
+      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#241a2e;}
+    @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+      --text:#f8f1fb;--muted:#cdbad9;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}}
+    :root[data-theme="dark"]{color-scheme:dark;
+      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
+      --text:#f8f1fb;--muted:#cdbad9;
+      --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
+      --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
+      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}
+    .theme-toggle{background:var(--surface-2);color:var(--text);border:1px solid var(--line);
+      border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+    .theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
   header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
@@ -24,10 +61,10 @@
   section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
   section h2 { font-size:15px; margin:0 0 12px; }
   label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
-  input, textarea, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0d1116; color:var(--text); font:inherit; }
+  input, textarea, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--input-bg); color:var(--text); font:inherit; }
   textarea { min-height:84px; resize:vertical; }
-  button { padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); font:inherit; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
+  button { padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:var(--surface-2); color:var(--text); font:inherit; cursor:pointer; }
+  button.primary { background:var(--btn-gradient); border-color:transparent; color:#fff; font-weight:600; }
   button.danger { background:transparent; border-color:var(--danger); color:var(--danger); }
   button:disabled { opacity:.45; cursor:default; }
   .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center; }
@@ -35,24 +72,24 @@
   .status.ok { color:var(--accent); }
   .status.err { color:var(--danger); }
   ul.plain { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
-  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--surface-2); }
   .card .title { font-weight:600; }
   .meta { color:var(--muted); font-size:12px; margin-top:2px; word-break:break-all; }
-  .approval { border-color:#8a6d2f; }
-  .countdown { color:#e8c15a; font-variant-numeric:tabular-nums; }
+  .approval { border-color:var(--amber); }
+  .countdown { color:var(--amber); font-variant-numeric:tabular-nums; }
   .empty { color:var(--muted); font-size:13px; }
   label.check { display:flex; align-items:center; gap:8px; color:var(--text); font-size:14px; }
   label.check input { width:auto; }
-  .wizard-step { border:1px solid var(--line); border-radius:10px; padding:12px; background:#141b23; }
+  .wizard-step { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--surface-2); }
   .wizard-step.done { border-color:var(--accent); }
   .wizard-step .step-head { display:flex; align-items:center; gap:8px; font-weight:600; }
   .wizard-step p { color:var(--muted); font-size:13px; margin:8px 0 0; line-height:1.6; }
-  .progress { height:8px; border-radius:4px; background:#0d1116; border:1px solid var(--line); overflow:hidden; }
-  .progress > div { height:100%; background:var(--accent); transition:width .3s; }
-  a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#243040; color:var(--text); text-decoration:none; font-size:14px; }
+  .progress { height:8px; border-radius:4px; background:var(--input-bg); border:1px solid var(--line); overflow:hidden; }
+  .progress > div { height:100%; background:var(--brand-gradient); transition:width .3s; }
+  a.btn { display:inline-block; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--surface-2); color:var(--text); text-decoration:none; font-size:14px; }
   pre.log { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
   .tabs { display:flex; gap:8px; flex-wrap:wrap; }
-  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#0b1510; font-weight:600; }
+  .tabs button.active { background:var(--btn-gradient); border-color:transparent; color:#fff; font-weight:600; }
   .step-row { display:flex; gap:8px; margin-top:8px; align-items:center; }
   .step-row select { width:auto; flex:0 0 auto; }
   .step-row input { flex:1; min-width:0; }
@@ -65,17 +102,19 @@
   .thumb img { width:96px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block; }
   .thumb .name { font-size:11px; color:var(--muted); margin-top:3px; word-break:break-all; }
   .thumb button { position:absolute; top:4px; right:4px; padding:2px 8px; font-size:12px;
-    background:rgba(13,17,22,.85); }
+    background:rgba(23,16,31,.85); color:#fff; }
   .screenshot-view { margin-top:12px; }
   .screenshot-view img { max-width:100%; border-radius:10px; border:1px solid var(--line); display:block; }
 </style>
 </head>
 <body>
 <header>
+  <img src="/icons/icon-192.png" alt="" width="32" height="32" style="border-radius:8px">
   <h1>Kinomi Remote</h1>
   <span class="sub">ブラウザ / Android 共通の操作クライアント</span>
   <span id="connStatus" class="status">未ログイン</span>
   <a href="index.html" style="color:var(--muted);font-size:13px">← Kinomi紹介ページへ</a>
+  <button class="theme-toggle" type="button">テーマ切替</button>
 </header>
 <main>
   <section>
@@ -414,6 +453,25 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => { /* 登録失敗でも通常表示は続行 */ });
   });
 }
+</script>
+<script>
+// テーマ切替: 現在の実効テーマと逆を保存して適用する
+(function(){
+  var btn=document.querySelector('.theme-toggle'); if(!btn) return;
+  function effective(){
+    var t=document.documentElement.dataset.theme;
+    if(t==='light'||t==='dark') return t;
+    return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  }
+  function label(){ btn.textContent = effective()==='dark' ? 'ライトテーマ' : 'ダークテーマ'; }
+  btn.addEventListener('click',function(){
+    var next = effective()==='dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try{localStorage.setItem('kinomi.theme',next);}catch(e){}
+    label();
+  });
+  label();
+})();
 </script>
 </body>
 </html>
