@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kinomi Remote</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#101418">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kinomi">
 <style>
   :root { color-scheme: dark; --bg:#101418; --panel:#1a2129; --line:#2b3542; --text:#e8eef4; --muted:#93a3b3; --accent:#4cc38a; --danger:#e5534b; }
   * { box-sizing: border-box; }
@@ -398,5 +407,13 @@
 </main>
 <script type="module" src="alarm.js"></script>
 <script src="app.js"></script>
+<script>
+// PWA: Service Worker登録 (アプリシェルのキャッシュとWeb Push受信を兼ねる)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* 登録失敗でも通常表示は続行 */ });
+  });
+}
+</script>
 </body>
 </html>

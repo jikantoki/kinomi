@@ -435,6 +435,7 @@ const STATIC_MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
@@ -482,10 +483,19 @@ function serveStatic(req, res, pathname, webRoot) {
     throw new HttpError(403, 'forbidden', 'そのパスは配信できません');
   }
   let stat;
+  let b64Data = null;
   try {
     stat = fs.statSync(filePath);
   } catch {
-    return false;
+    // バイナリ資産は .b64 テキストとしてリポジトリに置く運用に対応
+    try {
+      const b64Path = `${filePath}.b64`;
+      stat = fs.statSync(b64Path);
+      b64Data = Buffer.from(fs.readFileSync(b64Path, 'utf8'), 'base64');
+      stat = { ...stat, size: b64Data.length, isDirectory: () => false, isFile: () => true };
+    } catch {
+      return false;
+    }
   }
   if (stat.isDirectory()) {
     filePath = path.join(filePath, 'index.html');
@@ -512,7 +522,7 @@ function serveStatic(req, res, pathname, webRoot) {
   const ext = path.extname(filePath).toLowerCase();
   const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
   // HTMLは常に最新を取りに行かせ、それ以外は短めにキャッシュさせる
-  const cacheControl = (ext === '.html' || path.basename(filePath) === 'sw.js')
+  const cacheControl = (ext === '.html' || ext === '.webmanifest' || path.basename(filePath) === 'sw.js')
     ? 'no-cache'
     : 'public, max-age=300';
   const headers = {
@@ -531,6 +541,8 @@ function serveStatic(req, res, pathname, webRoot) {
   res.writeHead(200, headers);
   if (req.method === 'HEAD') {
     res.end();
+  } else if (b64Data) {
+    res.end(b64Data);
   } else {
     fs.createReadStream(filePath).pipe(res);
   }
