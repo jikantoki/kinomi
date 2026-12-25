@@ -14,16 +14,16 @@ RUN mkdir -p /data && chown -R node:node /data /app
 USER node
 
 ENV NODE_ENV=production \
-    PORT=8787 \
+    PORT=28787 \
     DATA_DIR=/data \
     ALLOW_SIGNUP=true \
     SERVE_WEB=true \
     WEB_DIR=/app/web
 
-EXPOSE 8787
+EXPOSE 28787
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:8787/healthz || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:28787/healthz || exit 1
 
 CMD ["node", "server.js"]

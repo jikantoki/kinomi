@@ -537,7 +537,7 @@ function serveStatic(req, res, pathname, webRoot) {
       const b64Path = `${filePath}.b64`;
       stat = fs.statSync(b64Path);
       b64Data = Buffer.from(fs.readFileSync(b64Path, 'utf8'), 'base64');
-      stat = { ...stat, size: b64Data.length, isDirectory: () => false, isFile: () => true };
+      stat = { size: b64Data.length, mtimeMs: stat.mtimeMs, mtime: stat.mtime, isDirectory: () => false, isFile: () => true };
     } catch {
       return false;
     }
@@ -556,7 +556,7 @@ function serveStatic(req, res, pathname, webRoot) {
   let realFile;
   try {
     realRoot = fs.realpathSync(root);
-    realFile = fs.realpathSync(filePath);
+    realFile = fs.realpathSync(b64Data ? `${filePath}.b64` : filePath);
   } catch {
     return false;
   }
