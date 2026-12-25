@@ -105,6 +105,42 @@ node src/cli.js queue-run --yes   # 夜間ウィンドウ内（既定23:00-07:00
 Dockerでのサーバー起動、Android実機ビルド、STT/TTS実エンジン。Excelのスタイル・画像抽出も未了。
 プッシュ通知（FCM）と二要素認証は未実装（ポーリング前提）。
 
+## サーバー側の構築方法
+
+アカウント・同期・中継を担うサーバー（紹介ページとWeb版も配信）は、
+LinuxサーバーでDockerを使って起動します。Electronアプリとは別物で、
+サーバー側で `npm start` はしません。
+
+前提: Docker と Docker Compose が使えること。
+
+```bash
+git clone https://github.com/jikantoki/kinomi.git
+cd kinomi/server
+docker compose up -d --build
+curl http://127.0.0.1:28787/healthz
+curl -I http://127.0.0.1:28787/        # 紹介ページが返ること
+curl -I http://127.0.0.1:28787/app.html # チャット/操作ページ
+```
+
+- 待ち受けは `127.0.0.1:28787` のみ。外部公開はCloudflare Tunnel等の
+  HTTPSリバースプロキシ経由にし、ポートを直接開けないでください
+  （公開URLは https://kinomi.enoki.xyz、Tunnelの向き先は
+  `http://127.0.0.1:28787`）。
+- データはDockerボリューム内のSQLite（`kinomi.db`）に保存されます。
+  バックアップはボリューム内ファイルのコピーで済みます。
+- 起動直後は、**最初に自分のアカウントを登録**してください
+  （最初の登録者がadminになります）。その後、管理画面で新規登録を止めるのが安全です。
+- 更新は `git pull` してから `docker compose up -d --build` を再実行します。
+- 環境変数（`PORT`、`ALLOW_SIGNUP` 等）や移行・バックアップの詳細は
+  [server/README.md](server/README.md) を参照してください。
+
+Dockerを使わない場合は Node.js 24+ で直接起動もできます。
+
+```bash
+cd kinomi/server
+PORT=28787 DATA_DIR=./data node server.js
+```
+
 ## ビルド方法
 
 成果物を作ってから、次の「リリース配置」で GitHub Release へ置く流れです。
