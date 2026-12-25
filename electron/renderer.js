@@ -133,7 +133,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.21。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.22。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {

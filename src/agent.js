@@ -11,6 +11,7 @@ import { ringAlarm } from './alarm.js';
 import { createGuiClient } from './gui.js';
 import { classifyInstruction } from './router.js';
 import { normalizeLanguage, languageName, languageInstruction, detectLanguage, needsTranslation } from './language.js';
+import { currentPlatform, formatPlatform, platformInstruction } from './platform.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
 
@@ -288,8 +289,17 @@ export async function runTask({
   reportTokenUsage = null, // 使用量のサーバー報告（注入）。失敗してもタスクは止めない
   remoteClient = null, // reportTokenUsage を持つリモートクライアントでも可
   now = null, // テスト用の現在時刻注入（Date か () => Date）
+  platformInfo = currentPlatform(), // 作業環境のOS/シェル判定（起動時に取得）
 }) {
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
+  state.platform = {
+    os: platformInfo.os,
+    arch: platformInfo.arch,
+    shell: platformInfo.shell.kind,
+    shellCommand: platformInfo.shell.command,
+    gui: platformInfo.capabilities.gui,
+    summary: formatPlatform(platformInfo),
+  };
   if (!state.tokenUsage) {
     state.tokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, estimatedCalls: 0 };
   }
@@ -332,9 +342,9 @@ export async function runTask({
   if (routing.route === 'chat') {
     return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, tokenCtx });
   }
-  const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
+  const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs, platformInfo });
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + languageInstruction(language) + commentLanguageInstruction(language) },
+    { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language) + commentLanguageInstruction(language) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
   const seenCalls = new Map();
@@ -350,7 +360,7 @@ export async function runTask({
       ringAlarm({
         seconds: alarm.seconds ?? 15,
         maxVolume: alarm.maxVolume !== false,
-        guiClient: process.platform === 'win32' ? createGuiClient() : undefined,
+        guiClient: platformInfo.os === 'windows' ? createGuiClient() : undefined,
       }).catch(() => {});
     }
   };
@@ -367,7 +377,8 @@ export async function runTask({
 
   while (state.steps < maxSteps) {
     state.steps++;
-    const allowed = PHASE_TOOLS[state.phase];
+    const allowed = PHASE_TOOLS[state.phase]
+      .filter((name) => platformInfo.capabilities.gui || !name.startsWith('gui_'));
     let message;
     try {
       message = await chatCompletion({
@@ -429,7 +440,7 @@ export async function runTask({
       if (backToImplement) state.retries++;
       state.phaseSummaries[state.phase] = call.args.summary || '';
       state.phase = next;
-      reply(`フェーズを ${next} に進めました。使えるツール: ${PHASE_TOOLS[next].join(', ')}`);
+      reply(`フェーズを ${next} に進めました。使えるツール: ${PHASE_TOOLS[next].filter((n) => platformInfo.capabilities.gui || !n.startsWith('gui_')).join(', ')}`);
       emit('phase', { phase: next, summary: call.args.summary });
       continue;
     }

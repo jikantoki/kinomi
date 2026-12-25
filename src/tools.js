@@ -1,7 +1,7 @@
 // ワークスペース内に閉じたツール群。パスはワークスペース外へ出られない。
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { decideCommand } from './permissions.js';
 import { fetchWebPage } from './web.js';
 import { readXlsx, sheetsToChecklist } from './excel.js';
@@ -13,6 +13,7 @@ import { listConflicts, readConflict, resolveConflict, autoResolve } from './con
 import { staticReviewChecks, formatReview } from './review.js';
 import { getDiff } from './git.js';
 import { sanitizeFileContent } from './sanitize.js';
+import { currentPlatform, buildShellInvocation } from './platform.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
 const MAX_READ_BYTES = 200_000;
@@ -47,8 +48,22 @@ function walk(dir, root, out, depth = 0) {
   }
 }
 
-export function createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs = 5 * 60 * 1000 }) {
+export function createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs = 5 * 60 * 1000, platformInfo = currentPlatform(), guiClient = null }) {
   const root = path.resolve(workspace);
+  let guiClientInstance = guiClient;
+  // GUI代理操作は現状Windows専用。未対応OSでは呼ばせず理由を返す。
+  function gui() {
+    if (!platformInfo.capabilities.gui) {
+      throw new Error(platformInfo.capabilities.guiNote);
+    }
+    guiClientInstance ??= createGuiClient();
+    return guiClientInstance;
+  }
+  function guiUnsupported() {
+    return platformInfo.capabilities.gui
+      ? null
+      : { ok: false, unsupported: true, output: `${platformInfo.capabilities.guiNote}。GUI確認は未確認として報告してください` };
+  }
 
   async function runCommand({ command, purpose = 'other' }) {
     const verdict = decideCommand(command, permissionSettings);
@@ -69,16 +84,21 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
         return { ok: false, denied: true, exitCode: null, output: '承認されなかったため実行しませんでした（自動拒否含む）', verdict };
       }
     }
+    // 判定したシェル（Windows: PowerShell / macOS: zsh等 / Linux: bash等）で実行する。
+    const invocation = buildShellInvocation(platformInfo.shell, command);
     return new Promise((resolve) => {
-      exec(command, { cwd: root, timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024, shell: true }, (err, stdout, stderr) => {
-        const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-        resolve({
-          ok: exitCode === 0,
-          exitCode,
-          output: truncate([stdout, stderr].filter(Boolean).join('\n')),
-          verdict,
+      execFile(invocation.command, invocation.args,
+        { cwd: root, timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+        (err, stdout, stderr) => {
+          const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+          resolve({
+            ok: exitCode === 0,
+            exitCode,
+            output: truncate([stdout, stderr].filter(Boolean).join('\n')),
+            verdict,
+            shell: platformInfo.shell.kind,
+          });
         });
-      });
     });
   }
 
@@ -168,9 +188,13 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       return { ok: true, output: `${JSON.stringify(status, null, 2)}\n${summary.text || ''}` };
     },
     async gui_foreground() {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
       return { ok: true, output: JSON.stringify(await gui().foreground()) };
     },
     async gui_screenshot() {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
       const shot = await gui().screenshot();
       const dir = path.join(root, '.kinomi');
       fs.mkdirSync(dir, { recursive: true });
@@ -179,14 +203,20 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       return { ok: true, output: `スクリーンショットを保存: ${path.relative(root, file)} (${shot.width || '?'}x${shot.height || '?'})` };
     },
     async gui_click({ x, y, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
       await gui().click({ x, y, expectTitle });
       return { ok: true, output: `クリック (${x}, ${y})` };
     },
     async gui_type({ text, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
       await gui().type({ text, expectTitle });
       return { ok: true, output: `${String(text).length}文字を入力` };
     },
     async gui_key({ keys, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
       await gui().key({ keys, expectTitle });
       return { ok: true, output: `キー送信: ${keys.join('+')}` };
     },
@@ -280,7 +310,7 @@ export const TOOL_DEFS = {
     type: 'function',
     function: {
       name: 'run_command',
-      description: 'ワークスペースでコマンドを実行する。purpose=verify は検証証拠として記録される',
+      description: 'ワークスペースでコマンドを実行する。実行シェルはシステムプロンプトの実行環境に従う。purpose=verify は検証証拠として記録される',
       parameters: {
         type: 'object',
         properties: {

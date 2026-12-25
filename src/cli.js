@@ -19,6 +19,7 @@ import { createReminderStore, parseReminderText } from './reminders.js';
 import { notify } from './notify.js';
 import { createMacroStore, runMacro } from './macro.js';
 import { normalizeLanguage, SUPPORTED_LANGUAGES } from './language.js';
+import { currentPlatform, formatPlatform } from './platform.js';
 
 function parseArgs(argv) {
   const opts = { instruction: [] };
@@ -44,6 +45,7 @@ function parseArgs(argv) {
     else if (a === '--workflow') opts.route = 'workflow';
     else if (a === '--no-chat') opts.noChat = true;
     else if (a === '--lang') opts.lang = argv[++i];
+    else if (a === '--platform-info') opts.platformInfo = true;
     else if (a === '--cron') opts.cron = argv[++i];
     else if (a === '--at') opts.at = argv[++i];
     else if (a === '--daily') opts.daily = argv[++i];
@@ -69,6 +71,12 @@ const argv = process.argv.slice(2);
 const subcommand = ['queue-add', 'queue-list', 'queue-run', 'review', 'google-auth', 'google-check', 'google-watch', 'google-drive-list', 'google-download', 'google-sheet-read', 'schedule-add', 'schedule-list', 'schedule-remove', 'schedule-run', 'remind-add', 'notify-test'].includes(argv[0]) ? argv.shift() : null;
 if (subcommand === 'google-auth') { const i = argv.indexOf('--workspace'); if (i >= 0) argv[i] = '--workspace-scope'; }
 const opts = parseArgs(argv);
+const platformInfo = currentPlatform();
+if (opts.platformInfo) {
+  console.log(formatPlatform(platformInfo));
+  console.log(JSON.stringify(platformInfo, null, 2));
+  process.exit(0);
+}
 const config = loadConfig();
 const queueFile = path.join(path.dirname(configPath()), 'queue.json');
 config.alarm = { enabled: true, seconds: 15, maxVolume: true, ...(config.alarm || {}) };
@@ -238,6 +246,7 @@ const llm = {
 };
 if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review' && !subcommand?.startsWith('google-')) {
   console.error('使い方: node src/cli.js "タスク内容" [--workspace DIR] [--model NAME] [--base-url URL]');
+  console.error('       node src/cli.js --platform-info（OS/シェル判定を表示）');
   console.error('       node src/cli.js queue-add "タスク内容" / queue-list / queue-run [--yes]');
   process.exit(1);
 }
@@ -259,8 +268,8 @@ const configDir = path.dirname(configPath());
 if (subcommand === 'google-auth') {
   const openUrl = (url) => {
     console.log(`ブラウザで開いてください:\n${url}`);
-    const cmd = process.platform === 'win32' ? `start "" "${url}"`
-      : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+    const cmd = platformInfo.os === 'windows' ? `start "" "${url}"`
+      : platformInfo.os === 'macos' ? `open "${url}"` : `xdg-open "${url}"`;
     exec(cmd);
   };
   await connectGoogle({ config, configDir, openUrl, workspace: opts.googleWorkspace });
@@ -323,6 +332,7 @@ if (subcommand === 'review') {
   process.exit(result.findings?.some((f) => f.severity === 'high') ? 2 : 0);
 }
 if (subcommand === 'queue-run') {
+  console.log(`実行環境: ${formatPlatform(platformInfo)}`);
   const keepAwake = startKeepAwakeForRun();
   const q = createTaskQueue(queueFile);
   q.recover();
@@ -345,6 +355,7 @@ if (subcommand === 'queue-run') {
     alarm: config.alarm,
         route: 'workflow',
         language: config.language,
+        platformInfo,
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
       });
       saveTask(st);
@@ -367,6 +378,7 @@ if (subcommand === 'queue-run') {
   process.exit(result.failed ? 2 : 0);
 }
 
+console.log(`実行環境: ${formatPlatform(platformInfo)}`);
 const keepAwake = startKeepAwakeForRun();
 let state;
 try {
@@ -381,6 +393,7 @@ try {
   chatPassthrough: opts.noChat ? { enabled: false } : config.chatPassthrough,
   route: opts.route || null,
   language: config.language,
+  platformInfo,
   onEvent: (e) => {
     if (e.type === 'phase') console.log(`\n== フェーズ: ${e.phase} == ${e.summary || ''}`);
     else if (e.type === 'tool') console.log(`[${e.ok ? 'ok' : 'ng'}] ${e.name}`);

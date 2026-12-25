@@ -12,8 +12,12 @@ import { classifyAttachment, extractContext } from '../src/attachments.js';
 import { createCommandStt } from '../src/voice.js';
 import { normalizeKeepAwake, shouldKeepAwake } from '../src/keepawake.js';
 import { classifyInstruction } from '../src/router.js';
+import { currentPlatform, formatPlatform } from '../src/platform.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// 起動時に作業環境のOS/シェルを判定する（Windows/Mac/Linux共通の土台）。
+const platformInfo = currentPlatform();
+console.log(`Kinomi実行環境: ${formatPlatform(platformInfo)}`);
 let win = null;
 let guiClient = null;
 const pendingApprovals = new Map();
@@ -148,6 +152,9 @@ function applyKeepAwake() {
 }
 
 function gui() {
+  if (!platformInfo.capabilities.gui) {
+    throw new Error(platformInfo.capabilities.guiNote);
+  }
   guiClient ??= createGuiClient();
   return guiClient;
 }
@@ -231,10 +238,10 @@ const ANSWER_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
 const normalizeLanguage = (v) => (ANSWER_LANGUAGES.includes(v) ? v : 'ja');
 ipcMain.handle('config:get', () => {
   const config = loadConfig();
-  return { ...config, language: normalizeLanguage(config.language), keepAwakeStatus: keepAwakeStatus() };
+  return { ...config, language: normalizeLanguage(config.language), keepAwakeStatus: keepAwakeStatus(), platformInfo, platformSummary: formatPlatform(platformInfo) };
 });
 ipcMain.handle('config:save', (_e, config) => {
-  const { keepAwakeStatus: _ignored, ...rest } = config || {};
+  const { keepAwakeStatus: _ignored, platformInfo: _ignoredPlatform, platformSummary: _ignoredSummary, ...rest } = config || {};
   rest.language = normalizeLanguage(rest.language);
   saveConfig(rest);
   return applyKeepAwake(); // 設定変更を即反映し、現在の状態を返す
@@ -414,6 +421,7 @@ async function startTask(payload) {
     alarm: config.alarm,
     chatPassthrough: config.chatPassthrough,
     language: normalizeLanguage(config.language),
+    platformInfo,
     hasAttachments: attachments.length > 0,
     history: Array.isArray(request.history) ? request.history : [],
     approvalTimeoutMs: config.approvalTimeoutMs,
