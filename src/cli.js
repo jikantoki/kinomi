@@ -35,6 +35,9 @@ function parseArgs(argv) {
     else if (a === '--keep-awake-display') opts.keepAwakeDisplay = true;
     else if (a === '--no-keep-awake-display') opts.keepAwakeDisplay = false;
     else if (a === '--workspace-google' || a === '--workspace-scope') opts.googleWorkspace = true;
+    else if (a === '--chat') opts.route = 'chat';
+    else if (a === '--workflow') opts.route = 'workflow';
+    else if (a === '--no-chat') opts.noChat = true;
     else if (a === '--office') opts.office = true;
     else if (a === '--pdf') opts.pdf = true;
     else if (a === '--out') opts.out = argv[++i];
@@ -197,6 +200,7 @@ if (subcommand === 'queue-run') {
         webhooks: config.webhooks,
         webhookPermissions: config.webhookPermissions,
     alarm: config.alarm,
+        route: 'workflow',
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
       });
       saveTask(st);
@@ -230,6 +234,8 @@ try {
   requestApproval,
   approvalTimeoutMs: config.approvalTimeoutMs,
   maxSteps: opts.maxSteps || config.maxSteps,
+  chatPassthrough: opts.noChat ? { enabled: false } : config.chatPassthrough,
+  route: opts.route || null,
   onEvent: (e) => {
     if (e.type === 'phase') console.log(`\n== フェーズ: ${e.phase} == ${e.summary || ''}`);
     else if (e.type === 'tool') console.log(`[${e.ok ? 'ok' : 'ng'}] ${e.name}`);
@@ -246,4 +252,4 @@ console.log(`要約: ${state.result?.summary || ''}`);
 if (state.changedFiles.length) console.log(`変更ファイル: ${state.changedFiles.join(', ')}`);
 for (const ev of state.evidence) console.log(`検証: ${ev.command} -> exit ${ev.exitCode}`);
 for (const u of state.result?.unverified || []) console.log(`未確認: ${u}`);
-process.exit(state.status === 'completed' ? 0 : 2);
+process.exit(state.status === 'completed' || state.status === 'chat' ? 0 : 2);

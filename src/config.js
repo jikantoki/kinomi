@@ -20,6 +20,8 @@ export const DEFAULT_CONFIG = {
   // 実行中のスリープ/画面オフ回避。onlyDuringTask=false なら常時回避する。
   keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true },
   google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true },
+  // 雑談・その場の返答をワークフローに入れずLLM素通しで返す。OFFなら全てワークフロー。
+  chatPassthrough: { enabled: true },
 };
 
 export function configPath() {
@@ -39,6 +41,7 @@ export function loadConfig(file = configPath()) {
       alarm: { enabled: true, seconds: 15, maxVolume: true, ...(raw.alarm || {}) },
       keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(raw.keepAwake || {}) },
       google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true, ...(raw.google || {}) },
+      chatPassthrough: { enabled: true, ...(raw.chatPassthrough || {}) },
       permissions: {
         categories: { ...DEFAULT_PERMISSION_SETTINGS.categories, ...(raw.permissions?.categories || {}) },
         whitelist: raw.permissions?.whitelist || [],

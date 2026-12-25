@@ -11,6 +11,7 @@ import { createWorkfolderStore, normalizeFolderPath } from '../src/workfolders.j
 import { classifyAttachment, extractContext } from '../src/attachments.js';
 import { createCommandStt } from '../src/voice.js';
 import { normalizeKeepAwake, shouldKeepAwake } from '../src/keepawake.js';
+import { classifyInstruction } from '../src/router.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
@@ -314,10 +315,16 @@ async function startTask(payload) {
 
   // 旧形式（指示文だけの文字列）も受け付ける。
   const request = typeof payload === 'string' ? { instruction: payload } : (payload || {});
-  // タスクごとのワークフォルダ指定。無ければ設定の既定を使う（既定は書き換えない）。
-  const workspace = await requireWorkfolder(request.workspace || config.workspace);
-  workfolderStore().remember(workspace);
   const attachmentsInput = Array.isArray(request.attachments) ? request.attachments : [];
+  // 雑談・その場の返答は素通し。添付なしの雑談はワークフォルダ未設定でも返答する。
+  const passthroughEnabled = config.chatPassthrough?.enabled !== false;
+  const isChat = passthroughEnabled && attachmentsInput.length === 0
+    && classifyInstruction(String(request.instruction || ''), { hasAttachments: false }).route === 'chat';
+  // タスクごとのワークフォルダ指定。無ければ設定の既定を使う（既定は書き換えない）。
+  const workspace = isChat && !(request.workspace || config.workspace)
+    ? ''
+    : await requireWorkfolder(request.workspace || config.workspace);
+  if (workspace) workfolderStore().remember(workspace);
   if (attachmentsInput.length > MAX_ATTACHMENTS) {
     throw new Error(`添付ファイルは${MAX_ATTACHMENTS}件までです`);
   }
@@ -399,6 +406,9 @@ async function startTask(payload) {
     webhooks: config.webhooks,
     webhookPermissions: config.webhookPermissions,
     alarm: config.alarm,
+    chatPassthrough: config.chatPassthrough,
+    hasAttachments: attachments.length > 0,
+    history: Array.isArray(request.history) ? request.history : [],
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
     requestApproval: ({ command, purpose, reasons, cwd }) => new Promise((resolve) => {

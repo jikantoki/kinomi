@@ -6,8 +6,21 @@ import { isGitRepo, createCheckpoint, getDiffSummary } from './git.js';
 import { fireWebhooks } from './webhook.js';
 import { ringAlarm } from './alarm.js';
 import { createGuiClient } from './gui.js';
+import { classifyInstruction } from './router.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
+
+const HONESTY_RULES = `誠実さのルール（最優先）:
+- できないことを「できる」と言わない。できていないことを「やった」と言わない
+- 架空の情報をでっち上げない。存在しないファイル・関数・API・設定・URL・バージョン番号・実行結果を作らない
+- 確認していないことは「確認していない」と明言する。推測は推測として区別して書く
+- 分からないことは分からないと言う。知ったかぶりで埋めない
+- ツールの実行結果を改変・誇張しない。エラーはエラーのまま報告する
+- 存在を確認していないAPIやライブラリを使う前に、ファイルやドキュメントで実在を確認する
+- 数値（件数・速度・サイズ）を言うときは実測かツール出力に基づくものだけにする
+- ユーザーの指示と事実が食い違うときは、迎合せず事実の方を伝える
+- 少しでも迷ったら、推測で進めず先に調べる。ワークスペース内はsearch_text/read_file、外部の仕様・API・エラーはweb_fetchで検索・確認する（SPAはbrowser_text）。調べた結果に基づいて判断し、出典URLを報告に残す
+- 調べても分からなかったら、その旨を明言してから進める。調べずに分かったふりをしない`;
 
 const SYSTEM_PROMPT = `あなたはKinomi、自宅LLMで動くコーディングエージェントです。
 手順を必ず守ってください:
@@ -23,17 +36,15 @@ const SYSTEM_PROMPT = `あなたはKinomi、自宅LLMで動くコーディング
 - 同じ失敗を繰り返さない。失敗したら原因を考え、材料を増やすかやり方を変える
 - 完了条件を満たすまで粘る。ただし検証証拠なしに「完了」と言わない
 
-誠実さのルール（最優先）:
-- できないことを「できる」と言わない。できていないことを「やった」と言わない
-- 架空の情報をでっち上げない。存在しないファイル・関数・API・設定・URL・バージョン番号・実行結果を作らない
-- 確認していないことは「確認していない」と明言する。推測は推測として区別して書く
-- 分からないことは分からないと言う。知ったかぶりで埋めない
-- ツールの実行結果を改変・誇張しない。エラーはエラーのまま報告する
-- 存在を確認していないAPIやライブラリを使う前に、ファイルやドキュメントで実在を確認する
-- 数値（件数・速度・サイズ）を言うときは実測かツール出力に基づくものだけにする
-- ユーザーの指示と事実が食い違うときは、迎合せず事実の方を伝える
-- 少しでも迷ったら、推測で進めず先に調べる。ワークスペース内はsearch_text/read_file、外部の仕様・API・エラーはweb_fetchで検索・確認する（SPAはbrowser_text）。調べた結果に基づいて判断し、出典URLを報告に残す
-- 調べても分からなかったら、その旨を明言してから進める。調べずに分かったふりをしない`;
+${HONESTY_RULES}`;
+
+// 雑談・その場の返答用。ツールなしで素通しする代わりに、作業したふりをさせない。
+const CHAT_SYSTEM_PROMPT = `あなたはKinomi、自宅で動くAIエージェントです。
+今は雑談・質問への返答です。普通に会話してください。
+- この返答ではファイル操作・コマンド実行・Web閲覧はできません。作業が必要な依頼なら、作業として改めて頼んでほしい旨を伝えてください。やったふりはしないでください
+- 現在時刻・天気・最新情報など、その場で確認できないことは確認できないと正直に言ってください
+
+${HONESTY_RULES}`;
 
 export function createTaskState(instruction) {
   return {
@@ -53,6 +64,47 @@ export function createTaskState(instruction) {
   };
 }
 
+
+// 雑談素通し: ツールなしでLLMへそのまま渡し、返答をそのまま返す。
+// 検証ゲートは通さない代わりに、状態に「雑談返答」であることを明記する。
+// アラーム・Webhookは鳴らさない（作業完了ではないため）。
+async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent }) {
+  state.kind = 'chat';
+  state.routeLabel = '雑談返答';
+  state.phase = 'chat';
+  const emit = (type, data) => {
+    state.updatedAt = new Date().toISOString();
+    onEvent({ type, state: structuredClone(state), ...data });
+  };
+  emit('started');
+  const past = (Array.isArray(history) ? history : [])
+    .filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string' && m.content)
+    .slice(-20)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+  state.steps = 1;
+  try {
+    const message = await chatCompletion({
+      ...llm,
+      messages: [
+        { role: 'system', content: CHAT_SYSTEM_PROMPT },
+        ...past,
+        { role: 'user', content: instruction },
+      ],
+      fetchImpl,
+    });
+    const text = typeof message.content === 'string' ? message.content : '';
+    state.status = 'chat';
+    state.result = { summary: text, unverified: [], kind: 'chat', label: '雑談返答' };
+    emit('finished', { text });
+    return state;
+  } catch (err) {
+    state.status = 'failed';
+    state.result = { summary: `LLM接続失敗: ${err.message}`, unverified: ['雑談返答できていません'], kind: 'chat', label: '雑談返答' };
+    emit('failed');
+    return state;
+  }
+}
+
 export async function runTask({
   instruction,
   workspace,
@@ -67,8 +119,25 @@ export async function runTask({
   webhookPermissions,
   resumeFrom = null,
   alarm = null,
+  chatPassthrough = true, // false / {enabled:false} なら全てワークフロー
+  route = null, // 'chat' | 'workflow' で強制指定
+  hasAttachments = false,
+  history = [], // 素通し時に含める会話履歴 [{role:'user'|'assistant', content}]
 }) {
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
+  // 雑談・その場の返答はワークフローに入れずLLM素通しで返す。
+  // 再開（resumeFrom）は既にワークフローに入っているので対象外。
+  const passthroughEnabled = chatPassthrough !== false && chatPassthrough?.enabled !== false;
+  const routing = route
+    ? { route, reason: '強制指定' }
+    : passthroughEnabled && !resumeFrom
+      ? classifyInstruction(instruction, { hasAttachments })
+      : { route: 'workflow', reason: resumeFrom ? '再開タスク' : '素通し無効' };
+  state.route = routing.route;
+  state.routeReason = routing.reason;
+  if (routing.route === 'chat') {
+    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent });
+  }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
