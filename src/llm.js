@@ -35,12 +35,48 @@ export function extractToolCall(message) {
     return { id: tc.id || 'call_0', name: tc.function.name, args };
   }
   const content = typeof message.content === 'string' ? message.content : '';
-  const match = content.match(/\{[\s\S]*"tool"\s*:\s*"([a-z_]+)"[\s\S]*\}/);
-  if (match) {
+  // 前置き・会話文・コードフェンスが付いていても、最初の妥当な
+  // {"tool": ...} オブジェクトを抽出する。
+  for (const candidate of extractJsonObjects(content)) {
     try {
-      const parsed = JSON.parse(match[0]);
-      if (parsed.tool) return { id: 'call_json', name: parsed.tool, args: parsed.args || {} };
-    } catch { /* JSONとして壊れていれば通常応答扱い */ }
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed.tool === 'string' && parsed.tool) {
+        return { id: 'call_json', name: parsed.tool, args: parsed.args || {} };
+      }
+    } catch { /* 次の候補へ */ }
   }
   return null;
+}
+
+// 文字列リテラル内の波括弧・エスケープを誤認しない簡易スキャナで、
+// 本文中のトップレベルJSONオブジェクト候補を出現順に返す。
+export function extractJsonObjects(text) {
+  const out = [];
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < s.length; j += 1) {
+      const ch = s[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          out.push(s.slice(i, j + 1));
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  return out;
 }

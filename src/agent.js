@@ -33,6 +33,8 @@ const SYSTEM_PROMPT = `あなたはKinomi、自宅LLMで動くコーディング
 
 ルール:
 - 1ターンにツールは1つだけ呼ぶ
+- 「承知しました」「以下がコードです」等の前置き・会話文は不要。ツール呼び出しのみを行う
+- create_file / apply_patch にはファイル内容そのものだけを渡す。説明文・コードフェンスで包まない
 - 推測で書かず、ファイルを読んでから書く
 - 同じ失敗を繰り返さない。失敗したら原因を考え、材料を増やすかやり方を変える
 - 完了条件を満たすまで粘る。ただし検証証拠なしに「完了」と言わない
@@ -46,6 +48,15 @@ const CHAT_SYSTEM_PROMPT = `あなたはKinomi、自宅で動くAIエージェ�
 - 現在時刻・天気・最新情報など、その場で確認できないことは確認できないと正直に言ってください
 
 ${HONESTY_RULES}`;
+
+// コード内コメントの言語もユーザーの回答言語設定に合わせる。
+function commentLanguageInstruction(language) {
+  const target = normalizeLanguage(language);
+  if (target === 'auto') {
+    return '\n- コード内のコメント・ドキュメントコメントは、ユーザーの指示文の言語に合わせて書く。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する';
+  }
+  return `\n- コード内のコメント・ドキュメントコメントは${languageName(target)}で書く。既存ファイルを編集する場合はそのファイルの既存コメントの言語を優先する`;
+}
 
 export function createTaskState(instruction) {
   return {
@@ -183,7 +194,7 @@ export async function runTask({
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + languageInstruction(language) },
+    { role: 'system', content: SYSTEM_PROMPT + languageInstruction(language) + commentLanguageInstruction(language) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
   const seenCalls = new Map();

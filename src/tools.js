@@ -12,6 +12,7 @@ import { createGuiClient } from './gui.js';
 import { listConflicts, readConflict, resolveConflict, autoResolve } from './conflict.js';
 import { staticReviewChecks, formatReview } from './review.js';
 import { getDiff } from './git.js';
+import { sanitizeFileContent } from './sanitize.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', 'vendor']);
 const MAX_READ_BYTES = 200_000;
@@ -130,15 +131,23 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       const count = before.split(oldText).length - 1;
       if (count === 0) return { ok: false, output: 'oldTextが見つかりません。read_fileで現在の内容を確認してください' };
       if (count > 1) return { ok: false, output: `oldTextが${count}箇所に一致します。前後を含めて一意にしてください` };
-      fs.writeFileSync(abs, before.replace(oldText, newText));
-      return { ok: true, output: `${rel} を更新しました`, changedFile: rel };
+      const clean = sanitizeFileContent(rel, newText ?? '');
+      if (clean.rejected) return { ok: false, output: clean.rejected };
+      // フェンス剥がしで付いた末尾改行が、改行なし置換で二重にならないよう調整
+      const replacement = String(newText ?? '').endsWith('\n') ? clean.content : clean.content.replace(/\n$/, '');
+      fs.writeFileSync(abs, before.replace(oldText, replacement));
+      const note = clean.stripped.length ? `（前置き等を除去: ${clean.stripped.join(' / ')}。次回からファイル内容そのものだけを渡してください）` : '';
+      return { ok: true, output: `${rel} を更新しました${note}`, changedFile: rel };
     },
     create_file({ path: rel, content } = {}) {
       const abs = resolveInWorkspace(root, rel);
       if (fs.existsSync(abs)) return { ok: false, output: '既に存在します。apply_patchを使ってください' };
+      const clean = sanitizeFileContent(rel, content ?? '');
+      if (clean.rejected) return { ok: false, output: clean.rejected };
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, content ?? '');
-      return { ok: true, output: `${rel} を作成しました`, changedFile: rel };
+      fs.writeFileSync(abs, clean.content);
+      const note = clean.stripped.length ? `（前置き等を除去: ${clean.stripped.join(' / ')}。次回からファイル内容そのものだけを渡してください）` : '';
+      return { ok: true, output: `${rel} を作成しました${note}`, changedFile: rel };
     },
     run_command: runCommand,
     async web_fetch({ url } = {}) {
