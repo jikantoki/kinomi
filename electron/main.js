@@ -2,7 +2,11 @@ import { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker } from 'electron'
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, saveConfig, loadTasks, saveTask, configPath } from '../src/config.js';
+import { loadConfig, saveConfig, loadTasks, saveTask, configPath, contextArchivePath } from '../src/config.js';
+import {
+  normalizeContextSettings, contextUsage, compactMessages,
+  appendContextArchive, formatCompactionReport,
+} from '../src/context.js';
 import { createReminderStore, parseReminderText } from '../src/reminders.js';
 import { runTask } from '../src/agent.js';
 import { createGuiClient } from '../src/gui.js';
@@ -246,10 +250,43 @@ ipcMain.handle('config:save', (_e, config) => {
   const { keepAwakeStatus: _ignored, platformInfo: _ignoredPlatform, platformSummary: _ignoredSummary, ...rest } = config || {};
   rest.language = normalizeLanguage(rest.language);
   rest.japaneseTone = normalizeJapaneseTone(rest.japaneseTone);
+  rest.context = normalizeContextSettings(rest.context);
   saveConfig(rest);
   return applyKeepAwake(); // 設定変更を即反映し、現在の状態を返す
 });
 ipcMain.handle('tasks:list', () => loadTasks());
+
+// コンテキスト圧縮: 使用量表示と手動圧縮。二重実行は main 側でも防ぐ。
+let contextCompacting = false;
+ipcMain.handle('context:usage', (_e, history) => {
+  const config = loadConfig();
+  return contextUsage(Array.isArray(history) ? history : [], config.context);
+});
+ipcMain.handle('context:compact', async (_e, history) => {
+  if (contextCompacting) throw new Error('コンテキスト圧縮を実行中です');
+  contextCompacting = true;
+  try {
+    const config = loadConfig();
+    const settings = normalizeContextSettings(config.context);
+    const messages = (Array.isArray(history) ? history : [])
+      .filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string');
+    const result = await compactMessages({
+      messages, settings, llm: config.llm, force: true,
+    });
+    if (result.compacted) {
+      try { appendContextArchive(contextArchivePath(), result.archiveEntry, settings); } catch { /* 保存失敗でも圧縮結果は返す */ }
+    }
+    return {
+      history: result.messages,
+      compacted: result.compacted,
+      report: result.report,
+      text: formatCompactionReport(result.report),
+      usage: contextUsage(result.messages, settings),
+    };
+  } finally {
+    contextCompacting = false;
+  }
+});
 const reminderStore = () => createReminderStore(path.join(path.dirname(configPath()), 'reminders.json'));
 ipcMain.handle('reminders:list', () => reminderStore().list());
 ipcMain.handle('reminders:add', (_e, text) => {
@@ -428,6 +465,7 @@ async function startTask(payload) {
     platformInfo,
     hasAttachments: attachments.length > 0,
     history: Array.isArray(request.history) ? request.history : [],
+    contextSettings: config.context,
     approvalTimeoutMs: config.approvalTimeoutMs,
     maxSteps: config.maxSteps,
     requestApproval: ({ command, purpose, description, reasons, cwd }) => new Promise((resolve) => {

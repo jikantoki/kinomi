@@ -2,7 +2,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeWeeklyTokenLimit, tokenUsagePath } from './config.js';
+import { normalizeWeeklyTokenLimit, tokenUsagePath, contextArchivePath } from './config.js';
+import {
+  normalizeContextSettings, contextUsage, compactMessages,
+  appendContextArchive, formatCompactionReport,
+} from './context.js';
 import { createTools, TOOL_DEFS, PHASE_TOOLS } from './tools.js';
 import { chatCompletion, extractToolCall } from './llm.js';
 import { isGitRepo, createCheckpoint, getDiffSummary } from './git.js';
@@ -255,10 +259,32 @@ async function translateIfNeeded({ state, text, llm, fetchImpl, language, japane
   }
 }
 
+// 自動圧縮: しきい値を超えていたら送信前に古い履歴を要約へ置き換える。
+// 失敗しても履歴は壊さず、切り詰め代替と失敗理由を状態へ残す。
+async function maybeAutoCompact({ state, messages, llm, fetchImpl, contextSettings, archiveFile, emit, preserveFirstUser = true }) {
+  const settings = normalizeContextSettings(contextSettings);
+  state.contextUsage = contextUsage(messages, settings);
+  if (!settings.enabled || !state.contextUsage.overThreshold) return messages;
+  const result = await compactMessages({ messages, settings, llm, fetchImpl, preserveFirstUser });
+  if (!result.compacted) return messages;
+  if (!Array.isArray(state.contextCompactions)) state.contextCompactions = [];
+  state.contextCompactions.push(result.report);
+  state.contextUsage = contextUsage(result.messages, settings);
+  if (result.report.error) state.contextCompactionError = result.report.error;
+  try {
+    appendContextArchive(archiveFile || contextArchivePath(), result.archiveEntry, settings);
+  } catch { /* アーカイブ保存失敗でタスクは止めない */ }
+  emit?.('context-compacted', {
+    report: result.report,
+    text: formatCompactionReport(result.report),
+  });
+  return result.messages;
+}
+
 // 雑談素通し: ツールなしでLLMへそのまま渡し、返答をそのまま返す。
 // 検証ゲートは通さない代わりに、状態に「雑談返答」であることを明記する。
 // アラーム・Webhookは鳴らさない（作業完了ではないため）。
-async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', japaneseTone = 'keigo', tokenCtx = null }) {
+async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja', japaneseTone = 'keigo', tokenCtx = null, contextSettings = null, contextArchiveFile = null }) {
   state.kind = 'chat';
   state.routeLabel = '雑談返答';
   state.phase = 'chat';
@@ -269,17 +295,21 @@ async function runChatPassthrough({ state, instruction, llm, fetchImpl, history,
   emit('started');
   const past = (Array.isArray(history) ? history : [])
     .filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string' && m.content)
-    .slice(-20)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+    .map((m) => ({ role: m.role, content: m.content }));
   state.steps = 1;
   try {
+    let outgoing = [
+      { role: 'system', content: CHAT_SYSTEM_PROMPT + languageInstruction(language, japaneseTone) },
+      ...past,
+      { role: 'user', content: instruction },
+    ];
+    outgoing = await maybeAutoCompact({
+      state, messages: outgoing, llm, fetchImpl,
+      contextSettings, archiveFile: contextArchiveFile, emit, preserveFirstUser: false,
+    });
     const message = await chatCompletion({
       ...llm,
-      messages: [
-        { role: 'system', content: CHAT_SYSTEM_PROMPT + languageInstruction(language, japaneseTone) },
-        ...past,
-        { role: 'user', content: instruction },
-      ],
+      messages: outgoing,
       fetchImpl,
     });
     recordTokenUsage(tokenCtx, message);
@@ -321,6 +351,8 @@ export async function runTask({
   tokenUsageFile = null, // 週別集計ファイル。未指定で上限ありなら config 隣の token-usage.json
   reportTokenUsage = null, // 使用量のサーバー報告（注入）。失敗してもタスクは止めない
   remoteClient = null, // reportTokenUsage を持つリモートクライアントでも可
+  contextSettings = null, // コンテキスト圧縮設定。未指定は既定（上限32768・75%で自動圧縮）
+  contextArchiveFile = null, // 圧縮前履歴のアーカイブ先。未指定は config 隣
   now = null, // テスト用の現在時刻注入（Date か () => Date）
   platformInfo = currentPlatform(), // 作業環境のOS/シェル判定（起動時に取得）
 }) {
@@ -377,10 +409,10 @@ export async function runTask({
   state.route = routing.route;
   state.routeReason = routing.reason;
   if (routing.route === 'chat') {
-    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, japaneseTone: tone, tokenCtx });
+    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language, japaneseTone: tone, tokenCtx, contextSettings, contextArchiveFile });
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs, platformInfo });
-  const messages = [
+  let messages = [
     { role: 'system', content: `${SYSTEM_PROMPT}\n\n${platformInstruction(platformInfo)}` + languageInstruction(language, tone) + commentLanguageInstruction(language) + commandDescriptionInstruction(language, tone) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
@@ -418,6 +450,10 @@ export async function runTask({
       .filter((name) => platformInfo.capabilities.gui || !name.startsWith('gui_'));
     let message;
     try {
+      messages = await maybeAutoCompact({
+        state, messages, llm, fetchImpl,
+        contextSettings, archiveFile: contextArchiveFile, emit,
+      });
       message = await chatCompletion({
         ...llm,
         messages,

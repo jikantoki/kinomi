@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
 import { normalizeLanguage, normalizeJapaneseTone } from './language.js';
+import { DEFAULT_CONTEXT_SETTINGS, normalizeContextSettings } from './context.js';
 
 export const DEFAULT_CONFIG = {
   llm: {
@@ -30,6 +31,9 @@ export const DEFAULT_CONFIG = {
   google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true },
   // 雑談・その場の返答をワークフローに入れずLLM素通しで返す。OFFなら全てワークフロー。
   chatPassthrough: { enabled: true },
+  // コンテキスト圧縮。履歴の推定トークンが上限×しきい値%に達したら
+  // 古い分を要約へ置き換える。enabled=false で自動圧縮を無効化できる。
+  context: { ...DEFAULT_CONTEXT_SETTINGS },
   // 通知チャネルの既定。個別指定（スケジュール/リマインドのchannels）が優先。
   notify: { push: true, email: false, webhook: true, alarm: true },
   // メール通知（SMTP）。passは設定ファイルに平文で入るのでファイル権限に注意。
@@ -66,6 +70,7 @@ export function loadConfig(file = configPath()) {
       keepAwake: { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(raw.keepAwake || {}) },
       google: { clientId: '', clientSecret: '', intervalMinutes: 15, watchEnabled: true, ...(raw.google || {}) },
       chatPassthrough: { enabled: true, ...(raw.chatPassthrough || {}) },
+      context: normalizeContextSettings(raw.context),
       notify: { push: true, email: false, webhook: true, alarm: true, ...(raw.notify || {}) },
       mail: { ...DEFAULT_CONFIG.mail, ...(raw.mail || {}) },
       permissions: {
@@ -86,6 +91,10 @@ export function saveConfig(config, file = configPath()) {
 
 export function tokenUsagePath() {
   return path.join(path.dirname(configPath()), 'token-usage.json');
+}
+
+export function contextArchivePath() {
+  return path.join(path.dirname(configPath()), 'context-archive.json');
 }
 
 export function tasksPath() {

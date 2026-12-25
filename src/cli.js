@@ -4,7 +4,10 @@
 import readline from 'node:readline';
 import path from 'node:path';
 import fs from 'node:fs';
-import { loadConfig, saveTask, configPath } from './config.js';
+import { loadConfig, saveTask, loadTasks, configPath, contextArchivePath } from './config.js';
+import {
+  contextUsage, compactMessages, appendContextArchive, formatCompactionReport,
+} from './context.js';
 import { createTaskQueue, isWithinWindow } from './queue.js';
 import { buildHandoverReport, summarizeQueueRun } from './report.js';
 import { fireWebhooks } from './webhook.js';
@@ -244,6 +247,23 @@ const llm = {
   apiKey: opts.apiKey || config.llm.apiKey,
   model: opts.model || config.llm.model,
 };
+// /compact: 保存済みタスク履歴を会話履歴として手動圧縮する。
+if (opts.instruction.trim() === '/compact') {
+  if (!llm.model) { console.error('モデル名が必要です（--model か設定ファイル）'); process.exit(1); }
+  const history = loadTasks().slice().reverse().flatMap((t) => [
+    ...(t.instruction ? [{ role: 'user', content: t.instruction }] : []),
+    ...(t.result?.summary ? [{ role: 'assistant', content: t.result.summary }] : []),
+  ]);
+  const usage = contextUsage(history, config.context);
+  console.log(`コンテキスト: 推定 ${usage.usedTokens} / ${usage.limitTokens} トークン（${usage.percent}%、履歴${usage.messageCount}件）`);
+  const result = await compactMessages({ messages: history, settings: config.context, llm, force: true });
+  if (result.compacted) {
+    try { appendContextArchive(contextArchivePath(), result.archiveEntry, config.context); } catch { /* 保存失敗でも結果は表示する */ }
+  }
+  console.log(formatCompactionReport(result.report));
+  if (result.archiveEntry?.summary) console.log(`\n要約:\n${result.archiveEntry.summary}`);
+  process.exit(0);
+}
 if (!opts.instruction && subcommand !== 'queue-run' && subcommand !== 'review' && !subcommand?.startsWith('google-')) {
   console.error('使い方: node src/cli.js "タスク内容" [--workspace DIR] [--model NAME] [--base-url URL]');
   console.error('       node src/cli.js --platform-info（OS/シェル判定を表示）');
@@ -354,6 +374,7 @@ if (subcommand === 'queue-run') {
         webhookPermissions: config.webhookPermissions,
     alarm: config.alarm,
         route: 'workflow',
+        contextSettings: config.context,
         language: config.language,
         platformInfo,
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
@@ -392,12 +413,14 @@ try {
   maxSteps: opts.maxSteps || config.maxSteps,
   chatPassthrough: opts.noChat ? { enabled: false } : config.chatPassthrough,
   route: opts.route || null,
+  contextSettings: config.context,
   language: config.language,
   platformInfo,
   onEvent: (e) => {
     if (e.type === 'phase') console.log(`\n== フェーズ: ${e.phase} == ${e.summary || ''}`);
     else if (e.type === 'tool') console.log(`[${e.ok ? 'ok' : 'ng'}] ${e.name}`);
     else if (e.type === 'stagnation') console.log('[停滞検出] やり方の変更を促しました');
+    else if (e.type === 'context-compacted') console.log(`[圧縮] ${e.text}`);
   },
   });
 } finally {

@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('kinomi', {
   listScreenshots: (folder) => ipcRenderer.invoke('desktop:screenshots', folder),
   readScreenshot: (name, folder) => ipcRenderer.invoke('desktop:screenshot:read', name, folder),
   startTask: (payload) => ipcRenderer.invoke('task:start', payload),
+  contextUsage: (history) => ipcRenderer.invoke('context:usage', history),
+  compactContext: (history) => ipcRenderer.invoke('context:compact', history),
   answerApproval: (id, approved) => ipcRenderer.invoke('approval:answer', { id, approved }),
   onTaskEvent: (cb) => ipcRenderer.on('task:event', (_e, event) => cb(event)),
   onApprovalRequest: (cb) => ipcRenderer.on('approval:request', (_e, req) => cb(req)),

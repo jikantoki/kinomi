@@ -139,7 +139,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 <body>
 <div class="app">
   <div class="main">
-    <div class="logo"><img src="../web/icons/icon-192.png" alt=""><span>Kinomi<small>HOME AGENT HARNESS v0.27</small></span><button class="theme-toggle" type="button">テーマ切替</button></div>
+    <div class="logo"><img src="../web/icons/icon-192.png" alt=""><span>Kinomi<small>HOME AGENT HARNESS v0.28</small></span><button class="theme-toggle" type="button">テーマ切替</button></div>
     <div id="log"></div>
     <div class="composer-wrap" id="composerWrap">
       <div class="folder-bar">
@@ -174,6 +174,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <div class="composer">
         <textarea id="instruction" placeholder="指示を入力…（例: テストが落ちている原因を調べて直して）"></textarea>
         <button id="send">実行</button>
+      </div>
+      <div class="row" style="align-items:center;gap:8px;margin-top:8px">
+        <button class="ghost" id="compactContext" type="button">コンテキスト圧縮</button>
+        <span id="contextUsage" style="font-size:12.5px;color:var(--sub)">コンテキスト使用量を確認中…</span>
       </div>
     </div>
   </div>
@@ -237,6 +241,13 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <option value="kansai">関西弁</option>
     </select>
     <div style="font-size:11.5px;color:var(--sub);margin-top:3px">口調は回答・雑談・コマンド説明に適用されます。コード内コメントとコミットメッセージは、口調に関わらず標準日本語で作成されます。</div>
+    <label>コンテキスト圧縮（履歴が重くなったら古い分を要約へ置き換えます）</label>
+    <div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
+      <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="contextEnabled" style="width:auto">自動圧縮を有効にする</label>
+      <label style="margin:0">上限（推定トークン）<input id="contextLimit" type="number" min="1024" max="2000000" step="1024" style="width:110px;margin-left:6px"></label>
+      <label style="margin:0">自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" min="10" max="100" style="width:70px;margin-left:6px"></label>
+    </div>
+    <div style="font-size:11.5px;color:var(--sub);margin-top:3px">直近の履歴は原文のまま保持し、元の履歴はアーカイブに残します。要約に失敗した場合は古いツール出力の切り詰めで代替し、その旨を表示します。</div>
     <label>STTコマンド（音声添付の文字起こし用。{file} が音声ファイルパスに置換されます）</label>
     <input id="sttCommand" placeholder="例: sherpa-onnx-offline --tokens=... {file}">
     <div style="font-size:11.5px;color:var(--sub);margin-top:3px">空欄の場合は文字起こしせず、その旨を指示に含めます。音声ファイルは文字起こし（言語への変換）のみ対応。音楽の理解・生成はできません</div>

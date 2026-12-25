@@ -9,6 +9,8 @@ const CATEGORIES = {
 };
 let config = null;
 let running = false;
+let chatHistory = []; // 会話履歴（圧縮対象）。直近分は原文保持される
+let compacting = false;
 let attachments = [];
 let captureInFlight = false;
 // このタスク用のワークフォルダ。設定の既定（config.workspace）とは別に保持する。
@@ -171,6 +173,11 @@ async function init() {
   $('alarmMaxVolume').checked = config.alarm.maxVolume;
   $('alarmSeconds').value = config.alarm.seconds;
   $('sttCommand').value = config.stt?.command || config.voice?.sttCommand || '';
+  config.context = { enabled: true, limitTokens: 32768, thresholdPercent: 75, ...(config.context || {}) };
+  $('contextEnabled').checked = config.context.enabled !== false;
+  $('contextLimit').value = config.context.limitTokens;
+  $('contextThreshold').value = config.context.thresholdPercent;
+  refreshContextUsage().catch(() => {});
   $('answerLanguage').value = ['ja', 'en', 'zh', 'ko', 'auto'].includes(config.language)
     ? config.language : 'ja';
   $('japaneseTone').value = ['keigo', 'tame', 'kansai'].includes(config.japaneseTone)
@@ -190,7 +197,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.27。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.28。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -226,6 +233,12 @@ async function saveConfigFromForm(showMessage = true) {
   config.stt = { ...(config.stt || {}), command: $('sttCommand').value.trim() };
   config.language = $('answerLanguage').value;
   config.japaneseTone = $('japaneseTone').value;
+  config.context = {
+    ...(config.context || {}),
+    enabled: $('contextEnabled').checked,
+    limitTokens: Math.min(2000000, Math.max(1024, Number($('contextLimit').value) || 32768)),
+    thresholdPercent: Math.min(100, Math.max(10, Number($('contextThreshold').value) || 75)),
+  };
   config.keepAwake = {
     enabled: $('keepAwakeEnabled').checked,
     preventDisplaySleep: $('keepAwakeDisplay').checked,
@@ -596,6 +609,30 @@ setInterval(() => {
   if (running && $('captureAuto').checked) captureNow({ quiet: true });
 }, 5000);
 
+async function refreshContextUsage() {
+  const usage = await window.kinomi.contextUsage(chatHistory);
+  $('contextUsage').textContent = `コンテキスト: 推定 ${usage.usedTokens} / ${usage.limitTokens} トークン（${usage.percent}%、履歴${usage.messageCount}件）`;
+  return usage;
+}
+
+$('compactContext').onclick = async () => {
+  if (compacting) return;
+  compacting = true;
+  $('compactContext').disabled = true;
+  try {
+    await saveConfigFromForm(false);
+    const result = await window.kinomi.compactContext(chatHistory);
+    chatHistory = Array.isArray(result.history) ? result.history : chatHistory;
+    addMsg(result.text, 'sys');
+    await refreshContextUsage();
+  } catch (err) {
+    addMsg(`コンテキスト圧縮に失敗しました: ${err.message}`, 'sys');
+  } finally {
+    compacting = false;
+    $('compactContext').disabled = false;
+  }
+};
+
 $('send').onclick = async () => {
   const instruction = $('instruction').value.trim();
   if ((!instruction && attachments.length === 0) || running) return;
@@ -620,6 +657,7 @@ $('send').onclick = async () => {
   try {
     const state = await window.kinomi.startTask({
       instruction,
+      history: chatHistory,
       workspace: taskFolder,
       attachments: sendingAttachments.map((a) => ({
         name: a.name,
@@ -632,6 +670,9 @@ $('send').onclick = async () => {
     for (const e of state.evidence) lines.push(`検証: ${e.command} → exit ${e.exitCode}`);
     for (const u of state.result?.unverified || []) lines.push(`未確認: ${u}`);
     addMsg(lines.filter(Boolean).join('\n'), 'ki');
+    if (instruction) chatHistory.push({ role: 'user', content: instruction });
+    if (state.result?.summary) chatHistory.push({ role: 'assistant', content: state.result.summary });
+    refreshContextUsage().catch(() => {});
   } catch (err) {
     if (attachments.length === 0) {
       attachments = sendingAttachments;
@@ -668,6 +709,7 @@ window.kinomi.onTaskEvent((event) => {
     }
   }
   if (event.type === 'stagnation') addMsg('停滞を検出。やり方の変更を促しました', 'sys');
+  if (event.type === 'context-compacted') addMsg(event.text || 'コンテキストを圧縮しました', 'sys');
 });
 
 window.kinomi.onApprovalRequest((req) => {

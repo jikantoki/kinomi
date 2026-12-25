@@ -160,8 +160,17 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       （例: 10485760 で10MB）。上限を超える場合は送信前にエラー表示します。</p>
     <div class="row">
       <button id="sendTaskBtn" class="primary">送信</button>
+      <button id="compactContextBtn" type="button">コンテキスト圧縮</button>
+      <span id="contextUsage" class="status">コンテキスト使用量を確認中…</span>
       <span id="taskStatus" class="status"></span>
     </div>
+    <label class="check"><input type="checkbox" id="contextEnabled" checked>
+      自動圧縮を有効にする</label>
+    <div class="row">
+      <label>上限（推定トークン）<input id="contextLimit" type="number" min="1024" max="2000000" step="1024" value="32768" style="width:110px"></label>
+      <label>自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" min="10" max="100" value="75" style="width:70px"></label>
+    </div>
+    <p class="status">履歴が上限に近づくと、実行デバイス側で古い分を要約へ置き換えます。直近の履歴は原文のまま保持し、元の履歴はアーカイブに残します。</p>
   </section>
 
   <section>

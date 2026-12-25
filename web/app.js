@@ -33,6 +33,83 @@ function maybeRingAlarm(reason) {
   if (store.alarmAuto) ringAlarmNow(reason);
 }
 
+// ---- コンテキスト圧縮（履歴はこの端末に保持し、圧縮は実行デバイスへ依頼） ----
+let contextCompacting = false;
+function contextSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('kinomi.contextSettings') || '{}');
+    return {
+      enabled: saved.enabled !== false,
+      limitTokens: Math.min(2000000, Math.max(1024, Number(saved.limitTokens) || 32768)),
+      thresholdPercent: Math.min(100, Math.max(10, Number(saved.thresholdPercent) || 75)),
+    };
+  } catch {
+    return { enabled: true, limitTokens: 32768, thresholdPercent: 75 };
+  }
+}
+function saveContextSettings() {
+  const settings = {
+    enabled: $('contextEnabled').checked,
+    limitTokens: Math.min(2000000, Math.max(1024, Number($('contextLimit').value) || 32768)),
+    thresholdPercent: Math.min(100, Math.max(10, Number($('contextThreshold').value) || 75)),
+  };
+  localStorage.setItem('kinomi.contextSettings', JSON.stringify(settings));
+  renderContextUsage();
+  return settings;
+}
+function chatHistory() {
+  try {
+    const items = JSON.parse(localStorage.getItem('kinomi.chatHistory') || '[]');
+    return Array.isArray(items) ? items.filter((m) => m && typeof m.content === 'string') : [];
+  } catch { return []; }
+}
+function saveChatHistory(items) {
+  localStorage.setItem('kinomi.chatHistory', JSON.stringify(items.slice(-200)));
+  renderContextUsage();
+}
+// src/llm.js estimateTokens と同じ概算（CJK約1文字=1、他は約4文字=1）。
+function estimateTokens(text) {
+  let cjk = 0; let other = 0;
+  for (const ch of String(text || '')) {
+    const cp = ch.codePointAt(0);
+    if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x3400 && cp <= 0x9fff)
+      || (cp >= 0xac00 && cp <= 0xd7af) || (cp >= 0xf900 && cp <= 0xfaff)) cjk += 1;
+    else other += 1;
+  }
+  return cjk + Math.ceil(other / 4);
+}
+function renderContextUsage() {
+  const el = $('contextUsage');
+  if (!el) return;
+  const settings = contextSettings();
+  const history = chatHistory();
+  const used = history.reduce((sum, m) => sum + estimateTokens(m.content) + 4, 0);
+  const percent = Math.round(used / settings.limitTokens * 1000) / 10;
+  el.textContent = `コンテキスト: 推定 ${used} / ${settings.limitTokens} トークン（${percent}%、履歴${history.length}件）`;
+}
+async function compactContext() {
+  if (contextCompacting) return;
+  const targetDeviceId = $('targetDevice').value || undefined;
+  if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
+  contextCompacting = true;
+  $('compactContextBtn').disabled = true;
+  try {
+    const settings = saveContextSettings();
+    const history = chatHistory();
+    await api('POST', '/api/relay', {
+      toDeviceId: targetDeviceId,
+      type: 'task',
+      fromDeviceId: store.deviceId || undefined,
+      payload: { instruction: '/compact', kind: 'context-compact', history, contextSettings: settings },
+    });
+    setStatus('taskStatus', 'コンテキスト圧縮を実行デバイスへ依頼しました', 'ok');
+    log(`コンテキスト圧縮を依頼: 履歴${history.length}件`);
+  } finally {
+    contextCompacting = false;
+    $('compactContextBtn').disabled = false;
+  }
+}
+
 let relayCursor = '';
 let currentUser = null; // ログイン中ユーザー（role判定用）
 let pollTimer = null;
@@ -175,7 +252,11 @@ async function sendTask() {
   const targetDeviceId = $('targetDevice').value || undefined;
   if (!targetDeviceId) throw new Error('宛先デバイスがありません。実行デバイスを登録してください');
   const lib = await loadMediaLib();
-  const payload = lib.buildTaskPayload(instruction, attachedImages);
+  const payload = {
+    ...lib.buildTaskPayload(instruction, attachedImages),
+    history: chatHistory(),
+    contextSettings: saveContextSettings(),
+  };
   // サーバーの中継ペイロード上限（既定64KB）に当たる場合は送信前に明示する
   const check = lib.checkRelayPayload(payload);
   if (!check.ok) throw new Error(check.message);
@@ -187,6 +268,7 @@ async function sendTask() {
   });
   setStatus('taskStatus', `送信しました${result?.message?.id ? ` (id: ${result.message.id})` : ''}`, 'ok');
   log(`タスク送信: ${instruction.slice(0, 60)}${attachedImages.length ? `（画像${attachedImages.length}枚添付）` : ''}`);
+  saveChatHistory([...chatHistory(), { role: 'user', content: instruction }]);
   $('instruction').value = '';
   attachedImages = [];
   renderImageThumbs();
@@ -1384,6 +1466,17 @@ $('logoutBtn').onclick = logout;
 $('registerBtn').onclick = guard('deviceStatus', registerThisDevice);
 $('devicesBtn').onclick = guard('deviceStatus', refreshDevices);
 $('sendTaskBtn').onclick = guard('taskStatus', sendTask);
+{
+  const settings = contextSettings();
+  $('contextEnabled').checked = settings.enabled;
+  $('contextLimit').value = settings.limitTokens;
+  $('contextThreshold').value = settings.thresholdPercent;
+  for (const id of ['contextEnabled', 'contextLimit', 'contextThreshold']) {
+    $(id).addEventListener('change', saveContextSettings);
+  }
+  renderContextUsage();
+}
+$('compactContextBtn').onclick = guard('taskStatus', compactContext);
 $('imageDropzone').onclick = () => $('imageInput').click();
 $('imageDropzone').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('imageInput').click(); }
