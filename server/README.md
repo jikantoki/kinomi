@@ -23,9 +23,9 @@ Cloudflare Tunnel 等のリバースプロキシ経由で出す前提（下記�
 ```sh
 cd server
 docker compose up -d --build
-curl http://127.0.0.1:8787/healthz
-curl http://127.0.0.1:8787/          # 紹介ページ (web/index.html)
-curl http://127.0.0.1:8787/app.html  # チャット/操作ページ
+curl http://127.0.0.1:28787/healthz
+curl http://127.0.0.1:28787/          # 紹介ページ (web/index.html)
+curl http://127.0.0.1:28787/app.html  # チャット/操作ページ
 ```
 
 Dockerイメージには `server.js` と `web/` の両方が入るため、ビルドコンテキストは
@@ -34,7 +34,7 @@ Dockerイメージには `server.js` と `web/` の両方が入るため、ビ�
 Dockerなしで直接動かす場合（`web/` はリポジトリ内の `../web` を自動で探す）:
 
 ```sh
-PORT=8787 DATA_DIR=./data node server.js
+PORT=28787 DATA_DIR=./data node server.js
 ```
 
 最初のアカウントを作ったら、`docker-compose.yml` の `ALLOW_SIGNUP` を
@@ -44,7 +44,7 @@ PORT=8787 DATA_DIR=./data node server.js
 
 | 変数 | 既定値 | 意味 |
 |---|---|---|
-| `PORT` | `8787` | 待ち受けポート |
+| `PORT` | `28787` | 待ち受けポート |
 | `DATA_DIR` | `./data`（Dockerでは `/data`） | `kinomi.db` の置き場所 |
 | `ALLOW_SIGNUP` | `true` | 新規登録の可否 |
 | `MAX_BODY_BYTES` | `262144` | JSONボディ上限 |
@@ -173,7 +173,7 @@ docker compose start
 ## 公開（https://kinomi.enoki.xyz）
 
 ポートは直接インターネットへ出さず、**Cloudflare Tunnel（またはHTTPSリバースプロキシ）
-経由でのみ**公開する。compose は `127.0.0.1:8787` にだけ bind しているので、
+経由でのみ**公開する。compose は `127.0.0.1:28787` にだけ bind しているので、
 Tunnel の ingress でホスト名をそこへ向ける。
 
 既存サービスと入れ替える場合の手順例（Cloudflare Tunnel）:
@@ -184,17 +184,17 @@ Tunnel の ingress でホスト名をそこへ向ける。
 
    ```sh
    cd server && docker compose up -d --build
-   curl http://127.0.0.1:8787/healthz
-   curl -I http://127.0.0.1:8787/   # 紹介ページが返ること
+   curl http://127.0.0.1:28787/healthz
+   curl -I http://127.0.0.1:28787/   # 紹介ページが返ること
    ```
 
-3. Tunnel の ingress に `kinomi.enoki.xyz` → `http://127.0.0.1:8787` を設定する
+3. Tunnel の ingress に `kinomi.enoki.xyz` → `http://127.0.0.1:28787` を設定する
    （既存の割り当てがあれば置き換える）。
 
    ```yaml
    ingress:
      - hostname: kinomi.enoki.xyz
-       service: http://127.0.0.1:8787
+       service: http://127.0.0.1:28787
      - service: http_status:404
    ```
 
@@ -212,7 +212,7 @@ Tunnel の ingress でホスト名をそこへ向ける。
 ## セキュリティ注意
 
 - **ポートを直接インターネットへ公開しない。** compose は
-  `127.0.0.1:8787` にだけ bind している。外部からは HTTPS の
+  `127.0.0.1:28787` にだけ bind している。外部からは HTTPS の
   リバースプロキシ（Caddy / nginx 等）か Cloudflare Tunnel 経由で出すこと。
   平文HTTPのまま公開するとトークンが盗聴される。
 - アカウント作成後は `ALLOW_SIGNUP=false` にするか、admin設定画面で新規登録を止める。最初の登録ユーザーがadminになるので、公開直後に他人に先を越されないよう注意。

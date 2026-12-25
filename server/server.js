@@ -33,7 +33,7 @@ function envBool(name, fallback) {
 
 export function defaultOptions() {
   return {
-    port: envInt('PORT', 8787),
+    port: envInt('PORT', 28787),
     dataDir: process.env.DATA_DIR || path.join(process.cwd(), 'data'),
     allowSignup: envBool('ALLOW_SIGNUP', true),
     // 未ログイン (ゲスト) 使用の許可。既定は無効で、admin画面から有効化する
