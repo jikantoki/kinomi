@@ -60,7 +60,7 @@ export function defaultOptions() {
 // ---------- ストア ----------
 
 function emptyDb() {
-  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [] };
+  return { users: [], sessions: [], devices: [], relay: [], knowhow: [], library: [], settings: {}, pushSubscriptions: [], notifySettings: [], userLanguages: [] };
 }
 
 class Store {
@@ -311,6 +311,25 @@ function validateNotifySettings(input) {
   return out;
 }
 
+// ---------- ユーザー毎の回答言語 (v0.19) ----------
+
+const ANSWER_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
+const DEFAULT_ANSWER_LANGUAGE = 'ja';
+
+function validateAnswerLanguage(input) {
+  const language = isPlainObject(input) ? input.language : input;
+  if (typeof language !== 'string' || !ANSWER_LANGUAGES.includes(language)) {
+    throw new HttpError(400, 'invalid',
+      `language は ${ANSWER_LANGUAGES.join(' / ')} のいずれかで指定してください`);
+  }
+  return language;
+}
+
+function publicAnswerLanguage(stored) {
+  return ANSWER_LANGUAGES.includes(stored?.language)
+    ? stored.language : DEFAULT_ANSWER_LANGUAGE;
+}
+
 // PushSubscription の検証。endpointはhttps必須 (localhostのみhttp可)。
 function validatePushSubscription(body) {
   const endpoint = String(body?.endpoint ?? '').trim();
@@ -471,6 +490,7 @@ export function createServer(options = {}) {
   if (!Array.isArray(db.library)) db.library = [];
   if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
   if (!Array.isArray(db.notifySettings)) db.notifySettings = [];
+  if (!Array.isArray(db.userLanguages)) db.userLanguages = [];
   // VAPID鍵はadmin設定 (db.settings) が環境変数より優先
   function currentVapid() {
     return {
@@ -951,6 +971,29 @@ export function createServer(options = {}) {
         settings: publicNotifySettings(stored),
         vapidConfigured: isVapidConfigured(currentVapid()),
       });
+    }
+
+    if (method === 'GET' && pathname === '/api/me/language') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const stored = db.userLanguages.find((n) => n.userId === auth.user.id);
+      return sendJson(res, 200, { language: publicAnswerLanguage(stored) });
+    }
+
+    if (method === 'PUT' && pathname === '/api/me/language') {
+      const auth = authenticate(req);
+      requireSession(auth);
+      const body = await readJsonBody(req, opts.maxBodyBytes);
+      const language = validateAnswerLanguage(body);
+      let stored = db.userLanguages.find((n) => n.userId === auth.user.id);
+      if (!stored) {
+        stored = { userId: auth.user.id, language };
+        db.userLanguages.push(stored);
+      }
+      stored.language = language;
+      stored.updatedAt = Date.now();
+      store.save();
+      return sendJson(res, 200, { language: publicAnswerLanguage(stored) });
     }
 
     // --- ノウハウ共有 ---

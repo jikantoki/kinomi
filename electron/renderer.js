@@ -117,6 +117,8 @@ async function init() {
   $('alarmMaxVolume').checked = config.alarm.maxVolume;
   $('alarmSeconds').value = config.alarm.seconds;
   $('sttCommand').value = config.stt?.command || config.voice?.sttCommand || '';
+  $('answerLanguage').value = ['ja', 'en', 'zh', 'ko', 'auto'].includes(config.language)
+    ? config.language : 'ja';
   config.keepAwake = { enabled: true, preventDisplaySleep: true, onlyDuringTask: true, ...(config.keepAwake || {}) };
   $('keepAwakeEnabled').checked = config.keepAwake.enabled;
   $('keepAwakeDisplay').checked = config.keepAwake.preventDisplaySleep;
@@ -131,7 +133,7 @@ async function init() {
   renderHistory();
   renderReminders();
   refreshScreenshots().catch(() => {});
-  addMsg('Kinomi v0.18。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
+  addMsg('Kinomi v0.19。右の設定でLLM API・モデル・ワークスペースを入れて、指示を送ってください。入力欄上の📁でタスクごとのワークフォルダも選べます。', 'sys');
 }
 
 $('pick').onclick = async () => {
@@ -159,6 +161,7 @@ async function saveConfigFromForm(showMessage = true) {
     seconds: Math.min(600, Math.max(1, Number($('alarmSeconds').value) || 15)),
   };
   config.stt = { ...(config.stt || {}), command: $('sttCommand').value.trim() };
+  config.language = $('answerLanguage').value;
   config.keepAwake = {
     enabled: $('keepAwakeEnabled').checked,
     preventDisplaySleep: $('keepAwakeDisplay').checked,

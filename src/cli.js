@@ -18,6 +18,7 @@ import { createSchedulerStore, describeSchedule } from './scheduler.js';
 import { createReminderStore, parseReminderText } from './reminders.js';
 import { notify } from './notify.js';
 import { createMacroStore, runMacro } from './macro.js';
+import { normalizeLanguage, SUPPORTED_LANGUAGES } from './language.js';
 
 function parseArgs(argv) {
   const opts = { instruction: [] };
@@ -42,6 +43,7 @@ function parseArgs(argv) {
     else if (a === '--chat') opts.route = 'chat';
     else if (a === '--workflow') opts.route = 'workflow';
     else if (a === '--no-chat') opts.noChat = true;
+    else if (a === '--lang') opts.lang = argv[++i];
     else if (a === '--cron') opts.cron = argv[++i];
     else if (a === '--at') opts.at = argv[++i];
     else if (a === '--daily') opts.daily = argv[++i];
@@ -76,6 +78,13 @@ if (opts.alarmSeconds) config.alarm.seconds = opts.alarmSeconds;
 config.keepAwake = normalizeKeepAwake(config.keepAwake);
 if (opts.keepAwake !== undefined) config.keepAwake.enabled = opts.keepAwake;
 if (opts.keepAwakeDisplay !== undefined) config.keepAwake.preventDisplaySleep = opts.keepAwakeDisplay;
+if (opts.lang !== undefined) {
+  if (!SUPPORTED_LANGUAGES.includes(String(opts.lang).toLowerCase())) {
+    console.error(`--lang は ${SUPPORTED_LANGUAGES.join('|')} のいずれかです: ${opts.lang}`);
+    process.exit(1);
+  }
+  config.language = normalizeLanguage(opts.lang);
+}
 
 // CLIプロセスはタスク実行のためだけに存在するので、enabled なら実行中ずっと回避する
 // （onlyDuringTask の区別はElectron常駐時のみ意味を持つ）。失敗してもタスクは止めない。
@@ -335,6 +344,7 @@ if (subcommand === 'queue-run') {
         webhookPermissions: config.webhookPermissions,
     alarm: config.alarm,
         route: 'workflow',
+        language: config.language,
         onEvent: (e) => { if (e.type === 'tool') console.log(`  [${e.state.phase}] ${e.tool}`); },
       });
       saveTask(st);
@@ -370,6 +380,7 @@ try {
   maxSteps: opts.maxSteps || config.maxSteps,
   chatPassthrough: opts.noChat ? { enabled: false } : config.chatPassthrough,
   route: opts.route || null,
+  language: config.language,
   onEvent: (e) => {
     if (e.type === 'phase') console.log(`\n== フェーズ: ${e.phase} == ${e.summary || ''}`);
     else if (e.type === 'tool') console.log(`[${e.ok ? 'ok' : 'ng'}] ${e.name}`);

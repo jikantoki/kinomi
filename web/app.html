@@ -224,6 +224,18 @@
       <button id="pushDisableBtn">この端末の購読を解除</button>
       <span id="pushStatus" class="status"></span>
     </div>
+    <h3 style="font-size:14px;margin:24px 0 4px">回答言語</h3>
+    <label for="answerLanguage">AIの回答言語（指定と違う言語で返ってきた場合は自動翻訳します）</label>
+    <select id="answerLanguage">
+      <option value="ja">日本語</option>
+      <option value="en">English</option>
+      <option value="zh">中文</option>
+      <option value="ko">한국어</option>
+      <option value="auto">自動（指示の言語に合わせる）</option>
+    </select>
+    <div class="row">
+      <span id="languageStatus" class="status"></span>
+    </div>
     <h3 style="font-size:14px;margin:24px 0 4px">通知チャネル</h3>
     <label class="check"><input type="checkbox" id="notifyPush"> プッシュ通知</label>
     <label class="check"><input type="checkbox" id="notifyEmail"> メール通知</label>

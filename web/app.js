@@ -845,6 +845,7 @@ async function refreshNotifySection() {
   if (!show) return;
   renderScheduleList();
   await loadNotifySettings();
+  await loadAnswerLanguage().catch((e) => setStatus('languageStatus', e.message, 'err'));
   await refreshPushState();
 }
 
@@ -872,6 +873,22 @@ async function saveNotifySettings() {
   await api('PUT', '/api/me/notify-settings', payload);
   setStatus('notifyStatus', '保存しました', 'ok');
   log('通知設定を保存');
+}
+
+async function loadAnswerLanguage() {
+  const result = await api('GET', '/api/me/language');
+  const language = ['ja', 'en', 'zh', 'ko', 'auto'].includes(result?.language)
+    ? result.language : 'ja';
+  $('answerLanguage').value = language;
+  return language;
+}
+
+async function saveAnswerLanguage() {
+  const language = $('answerLanguage').value;
+  const result = await api('PUT', '/api/me/language', { language });
+  $('answerLanguage').value = result?.language || language;
+  setStatus('languageStatus', '回答言語を保存しました', 'ok');
+  log(`回答言語を保存: ${$('answerLanguage').value}`);
 }
 
 async function currentPushSubscription() {
@@ -1158,7 +1175,11 @@ $('adminUsersBtn').onclick = guard('adminUsersStatus', loadAdminUsers);
 $('pushEnableBtn').onclick = guard('pushStatus', enablePush);
 $('pushDisableBtn').onclick = guard('pushStatus', disablePush);
 $('notifySaveBtn').onclick = guard('notifyStatus', saveNotifySettings);
-$('notifyReloadBtn').onclick = guard('notifyStatus', loadNotifySettings);
+$('notifyReloadBtn').onclick = guard('notifyStatus', async () => {
+  await loadNotifySettings();
+  await loadAnswerLanguage();
+});
+$('answerLanguage').onchange = guard('languageStatus', saveAnswerLanguage);
 $('scheduleAddBtn').onclick = guard('scheduleStatus', addScheduleItem);
 $('adminPushGenerateBtn').onclick = guard('adminPushGenerateStatus', generateVapid);
 $('adminPushSaveBtn').onclick = guard('adminPushStatus', savePushSettings);

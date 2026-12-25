@@ -7,6 +7,7 @@ import { fireWebhooks } from './webhook.js';
 import { ringAlarm } from './alarm.js';
 import { createGuiClient } from './gui.js';
 import { classifyInstruction } from './router.js';
+import { normalizeLanguage, languageName, languageInstruction, detectLanguage, needsTranslation } from './language.js';
 
 const PHASE_ORDER = ['investigate', 'plan', 'implement', 'verify', 'report'];
 
@@ -65,10 +66,50 @@ export function createTaskState(instruction) {
 }
 
 
+
+// 最終回答が指定言語でなければ、LLMに翻訳だけを依頼するワークフロー。
+// エラーログだけ貼ると英語で返ってきがちなため、プロンプト指示に加えて
+// 出力側でも決定的判定→翻訳で担保する。失敗時は原文のまま＋記録。
+async function translateIfNeeded({ state, text, llm, fetchImpl, language, emit }) {
+  const target = normalizeLanguage(language);
+  state.language = target;
+  if (!text || !needsTranslation(text, target)) return text;
+  const detected = detectLanguage(text);
+  emit?.('translating', { from: detected.lang, to: target });
+  try {
+    const message = await chatCompletion({
+      ...llm,
+      temperature: 0,
+      messages: [
+        {
+          role: 'system',
+          content: `あなたは翻訳者です。与えられた文章を${languageName(target)}に翻訳してください。`
+            + '翻訳のみを出力し、説明・前置き・注釈は付けないでください。'
+            + 'コードブロック、インラインコード、コマンド、ファイルパス、URL、数値、固有名詞は変更せずそのまま残してください。'
+            + 'Markdownの構造（見出し・箇条書き・表）は維持してください。内容の追加・削除・要約はしないでください。',
+        },
+        { role: 'user', content: text },
+      ],
+      fetchImpl,
+    });
+    const translated = typeof message.content === 'string' ? message.content.trim() : '';
+    if (!translated) throw new Error('翻訳結果が空でした');
+    state.translated = true;
+    state.originalLanguage = detected.lang;
+    state.originalSummary = text;
+    return translated;
+  } catch (err) {
+    state.translated = false;
+    state.originalLanguage = detected.lang;
+    state.translationError = err.message;
+    return text;
+  }
+}
+
 // 雑談素通し: ツールなしでLLMへそのまま渡し、返答をそのまま返す。
 // 検証ゲートは通さない代わりに、状態に「雑談返答」であることを明記する。
 // アラーム・Webhookは鳴らさない（作業完了ではないため）。
-async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent }) {
+async function runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language = 'ja' }) {
   state.kind = 'chat';
   state.routeLabel = '雑談返答';
   state.phase = 'chat';
@@ -86,15 +127,16 @@ async function runChatPassthrough({ state, instruction, llm, fetchImpl, history,
     const message = await chatCompletion({
       ...llm,
       messages: [
-        { role: 'system', content: CHAT_SYSTEM_PROMPT },
+        { role: 'system', content: CHAT_SYSTEM_PROMPT + languageInstruction(language) },
         ...past,
         { role: 'user', content: instruction },
       ],
       fetchImpl,
     });
-    const text = typeof message.content === 'string' ? message.content : '';
+    const rawText = typeof message.content === 'string' ? message.content : '';
+    const text = await translateIfNeeded({ state, text: rawText, llm, fetchImpl, language, emit });
     state.status = 'chat';
-    state.result = { summary: text, unverified: [], kind: 'chat', label: '雑談返答' };
+    state.result = { summary: text, unverified: [], kind: 'chat', label: '雑談返答', ...(state.translated ? { translated: true, originalLanguage: state.originalLanguage } : {}) };
     emit('finished', { text });
     return state;
   } catch (err) {
@@ -123,6 +165,7 @@ export async function runTask({
   route = null, // 'chat' | 'workflow' で強制指定
   hasAttachments = false,
   history = [], // 素通し時に含める会話履歴 [{role:'user'|'assistant', content}]
+  language = 'ja', // 回答言語 'ja'|'en'|'zh'|'ko'|'auto'（autoは翻訳チェックなし）
 }) {
   const state = resumeFrom ? { ...resumeFrom, status: 'running' } : createTaskState(instruction);
   // 雑談・その場の返答はワークフローに入れずLLM素通しで返す。
@@ -136,11 +179,11 @@ export async function runTask({
   state.route = routing.route;
   state.routeReason = routing.reason;
   if (routing.route === 'chat') {
-    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent });
+    return runChatPassthrough({ state, instruction, llm, fetchImpl, history, onEvent, language });
   }
   const tools = createTools({ workspace, permissionSettings, requestApproval, approvalTimeoutMs });
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: SYSTEM_PROMPT + languageInstruction(language) },
     { role: 'user', content: `タスク: ${instruction}\nワークスペース: ${workspace}` },
   ];
   const seenCalls = new Map();
@@ -247,7 +290,13 @@ export async function runTask({
         continue;
       }
       state.status = hasEvidence ? 'completed' : 'completed-unverified';
-      state.result = { summary: call.args.summary || '', unverified };
+      const summary = await translateIfNeeded({
+        state, text: call.args.summary || '', llm, fetchImpl, language, emit,
+      });
+      state.result = {
+        summary, unverified,
+        ...(state.translated ? { translated: true, originalLanguage: state.originalLanguage } : {}),
+      };
       if (await isGitRepo(workspace).catch(() => false)) {
         state.diffSummary = (await getDiffSummary(workspace).catch(() => null))?.text || '';
       }

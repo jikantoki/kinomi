@@ -227,9 +227,15 @@ async function captureDesktop(workspace) {
 }
 
 // keepAwakeStatus は保存対象ではない一時情報。preloadを増やさず既存IPCに載せて返す。
-ipcMain.handle('config:get', () => ({ ...loadConfig(), keepAwakeStatus: keepAwakeStatus() }));
+const ANSWER_LANGUAGES = ['ja', 'en', 'zh', 'ko', 'auto'];
+const normalizeLanguage = (v) => (ANSWER_LANGUAGES.includes(v) ? v : 'ja');
+ipcMain.handle('config:get', () => {
+  const config = loadConfig();
+  return { ...config, language: normalizeLanguage(config.language), keepAwakeStatus: keepAwakeStatus() };
+});
 ipcMain.handle('config:save', (_e, config) => {
   const { keepAwakeStatus: _ignored, ...rest } = config || {};
+  rest.language = normalizeLanguage(rest.language);
   saveConfig(rest);
   return applyKeepAwake(); // 設定変更を即反映し、現在の状態を返す
 });
@@ -407,6 +413,7 @@ async function startTask(payload) {
     webhookPermissions: config.webhookPermissions,
     alarm: config.alarm,
     chatPassthrough: config.chatPassthrough,
+    language: normalizeLanguage(config.language),
     hasAttachments: attachments.length > 0,
     history: Array.isArray(request.history) ? request.history : [],
     approvalTimeoutMs: config.approvalTimeoutMs,

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_SETTINGS } from './permissions.js';
+import { normalizeLanguage } from './language.js';
 
 export const DEFAULT_CONFIG = {
   llm: {
@@ -10,6 +11,8 @@ export const DEFAULT_CONFIG = {
     model: '',
   },
   workspace: '',
+  // 回答言語（ユーザー毎）。'ja'|'en'|'zh'|'ko'|'auto'。autoは翻訳チェックなし。
+  language: 'ja',
   maxSteps: 60,
   approvalTimeoutMs: 5 * 60 * 1000,
   permissions: DEFAULT_PERMISSION_SETTINGS,
@@ -42,6 +45,7 @@ export function loadConfig(file = configPath()) {
       ...DEFAULT_CONFIG,
       ...raw,
       llm: { ...DEFAULT_CONFIG.llm, ...(raw.llm || {}) },
+      language: normalizeLanguage(raw.language),
       webhooks: raw.webhooks || [],
       webhookPermissions: raw.webhookPermissions || {},
       github: { token: '', repo: '', ...(raw.github || {}) },
