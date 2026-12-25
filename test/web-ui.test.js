@@ -38,8 +38,7 @@ test('ログイン後レイアウト: サイドバー・履歴・新規チャッ
 });
 
 test('設定・admin・ライブラリ等はモーダルダイアログ', () => {
-  for (const name of ['devices', 'screenshot', 'knowhow', 'library', 'notify',
-    'token', 'schedule', 'alarm', 'admin', 'log']) {
+  for (const name of ['screenshot', 'knowhow', 'library', 'schedule', 'log']) {
     assert.match(html, new RegExp(`<dialog class="app-dialog" data-dialog="${name}"`));
   }
   assert.match(html, /id="settingsDialog"/);
@@ -47,6 +46,57 @@ test('設定・admin・ライブラリ等はモーダルダイアログ', () => 
   assert.match(js, /showModal/);
   // 背景クリックで閉じる
   assert.match(js, /e\.target === dlg/);
+});
+
+test('設定ダイアログ: タブ内に設定項目を直接表示し二重ダイアログにしない', () => {
+  // 「開く」ボタンで別ダイアログを開く二段構えは無い
+  assert.doesNotMatch(html, /settingsTabOpenBtn/);
+  assert.doesNotMatch(html, /settingsTabNote/);
+  assert.doesNotMatch(js, /settingsTabOpenBtn/);
+  // 設定系の個別ダイアログは存在しない
+  for (const name of ['devices', 'notify', 'token', 'alarm', 'admin']) {
+    assert.doesNotMatch(html, new RegExp(`data-dialog="${name}"`), `${name} の個別ダイアログなし`);
+  }
+  // 各タブパネルが設定ダイアログ内にあり、対応する設定項目を含む
+  const dialogStart = html.indexOf('id="settingsDialog"');
+  const dialogEnd = html.indexOf('</dialog>', dialogStart);
+  assert.ok(dialogStart >= 0 && dialogEnd > dialogStart);
+  const dialog = html.slice(dialogStart, dialogEnd);
+  const expected = {
+    notify: ['notifySection', 'answerLanguage', 'japaneseTone', 'notifySaveBtn'],
+    token: ['tokenSection', 'tokenUsageReloadBtn'],
+    devices: ['registerBtn', 'deviceList'],
+    alarm: ['alarmAuto', 'alarmTestBtn'],
+    admin: ['adminSection', 'adminSaveBtn', 'adminUserList'],
+  };
+  for (const [tab, ids] of Object.entries(expected)) {
+    const panelStart = dialog.indexOf(`data-settings-panel="${tab}"`);
+    assert.ok(panelStart >= 0, `${tab} タブパネルが設定ダイアログ内にある`);
+    for (const id of ids) {
+      assert.ok(dialog.includes(`id="${id}"`), `#${id} が設定ダイアログ内にある`);
+    }
+  }
+  // 初期表示は通知タブのみ、他タブはhidden
+  assert.match(dialog, /data-settings-panel="notify" role="tabpanel">/);
+  for (const tab of ['token', 'devices', 'alarm', 'admin']) {
+    assert.match(dialog, new RegExp(`data-settings-panel="${tab}" role="tabpanel" hidden`));
+  }
+  // タブ切替でパネル表示が切り替わる配線
+  assert.match(js, /function selectSettingsTab\(name\)/);
+  assert.match(js, /panel\.hidden = panel\.dataset\.settingsPanel !== name/);
+  assert.match(js, /btn\.onclick = \(\) => selectSettingsTab\(btn\.dataset\.settingsTab\)/);
+  // サイドバーメニュー等の既存導線は設定ダイアログの該当タブを開く
+  assert.match(js, /if \(SETTINGS_TABS\.includes\(name\)\) \{ openSettings\(name\); return; \}/);
+  assert.match(js, /\$\('settingsOpenBtn'\)\.onclick = \(\) => openSettings\(\);/);
+});
+
+test('管理者タブはadmin以外では非表示', () => {
+  assert.match(html, /data-settings-tab="admin"[^>]*hidden/);
+  assert.match(js, /function renderAdminTabVisibility\(show\)/);
+  assert.match(js, /renderAdminTabVisibility\(show\)/);
+  assert.match(js, /renderAdminTabVisibility\(false\)/);
+  // 非表示の管理者タブは選択できない（通知タブへ倒す）
+  assert.match(js, /name === 'admin' && adminTab\?\.hidden/);
 });
 
 test('app.jsの参照IDがapp.htmlに全て存在し、ID重複がない', () => {

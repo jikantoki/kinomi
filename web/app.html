@@ -204,7 +204,8 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .dialog-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
   .dialog-head h2{font-size:16px;margin:0;flex:1}
   .dialog-body{overflow-y:auto;max-height:calc(100dvh - 118px);padding:16px}
-  .dialog-body>section{border:0;padding:0;background:transparent}
+  .dialog-body>section,.settings-panel>section{border:0;padding:0;background:transparent}
+  .settings-panel[hidden]{display:none}
 
   .model-picker select{width:auto;max-width:min(46vw,340px);padding:7px 12px;border-radius:999px;
     font-weight:600;font-size:13.5px;background:var(--surface-2)}
@@ -386,122 +387,14 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
 <div class="dialog-head"><h2>設定</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
 <div class="dialog-body">
   <div class="settings-tabs" role="tablist">
-    <button type="button" data-settings-tab="notify" class="active">一般・通知・言語</button>
-    <button type="button" data-settings-tab="token">アカウント・使用量</button>
-    <button type="button" data-settings-tab="devices">デバイス</button>
-    <button type="button" data-settings-tab="alarm">アラーム</button>
-    <button type="button" data-settings-tab="admin">管理者</button>
+    <button type="button" data-settings-tab="notify" class="active" aria-selected="true">一般・通知・言語</button>
+    <button type="button" data-settings-tab="token" aria-selected="false">アカウント・使用量</button>
+    <button type="button" data-settings-tab="devices" aria-selected="false">デバイス</button>
+    <button type="button" data-settings-tab="alarm" aria-selected="false">アラーム</button>
+    <button type="button" data-settings-tab="admin" aria-selected="false" hidden>管理者</button>
   </div>
-  <p class="status" id="settingsTabNote">通知・回答言語・口調などのユーザー設定を開きます。</p>
-  <div class="row"><button id="settingsTabOpenBtn" class="primary" type="button">開く</button></div>
-</div></dialog>
-<div class="content-inner" id="panelWrap">
-<dialog class="app-dialog" data-dialog="devices" aria-label="デバイス">
-<div class="dialog-head"><h2>デバイス</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="devices" class="panel">
-    <h2>デバイス</h2>
-    <div class="row" style="margin-top:0">
-      <button id="registerBtn">この端末を登録</button>
-      <button id="devicesBtn">一覧を更新</button>
-      <span id="deviceStatus" class="status"></span>
-    </div>
-    <ul id="deviceList" class="plain" style="margin-top:12px"></ul>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="screenshot" aria-label="リモート画面確認">
-<div class="dialog-head"><h2>リモート画面確認</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="screenshot" class="panel">
-    <h2>リモート画面確認</h2>
-    <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
-      応答が無い場合は30秒でタイムアウトします。</p>
-    <div class="row" style="margin-top:8px">
-      <button id="screenshotBtn" class="primary">実行デバイスの画面を見る</button>
-      <label class="check"><input type="checkbox" id="screenshotAuto">
-        自動更新（10秒ごと）</label>
-      <span id="screenshotStatus" class="status"></span>
-    </div>
-    <div class="screenshot-view">
-      <img id="screenshotImg" alt="実行デバイスの画面" hidden>
-      <div id="screenshotMeta" class="meta"></div>
-    </div>
-    <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
-      当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
-      引き上げてください。</p>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="knowhow" aria-label="ノウハウ">
-<div class="dialog-head"><h2>ノウハウ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="knowhow" class="panel">
-    <h2>ノウハウ</h2>
-    <div class="row" style="margin-top:0">
-      <button id="knowhowBtn">一覧を更新</button>
-      <span id="knowhowStatus" class="status"></span>
-    </div>
-    <ul id="knowhowList" class="plain" style="margin-top:12px"></ul>
-    <label for="khTitle">タイトル</label>
-    <input id="khTitle">
-    <label for="khBody">本文（要約・手順・失敗パターン等。生ログは載せない）</label>
-    <textarea id="khBody"></textarea>
-    <label for="khTags">タグ（カンマ区切り）</label>
-    <input id="khTags">
-    <div class="row">
-      <button id="khShareBtn" class="primary">共有する</button>
-    </div>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="library" aria-label="ライブラリ">
-<div class="dialog-head"><h2>ライブラリ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="library" class="panel" id="librarySection" hidden>
-    <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
-    <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
-    <div class="tabs" style="margin-top:10px">
-      <button data-lib-tab="skill" class="active">スキル</button>
-      <button data-lib-tab="pipeline">パイプライン</button>
-      <button data-lib-tab="macro">マクロ</button>
-    </div>
-    <label for="libSearch">検索</label>
-    <input id="libSearch" placeholder="名前・説明で絞り込み">
-    <div class="row">
-      <button id="libReloadBtn">一覧を更新</button>
-      <span id="libStatus" class="status"></span>
-    </div>
-    <ul id="libList" class="plain" style="margin-top:12px"></ul>
-
-    <h3 id="libFormTitle" style="font-size:14px;margin:24px 0 4px">新規作成</h3>
-    <label for="libName">名前</label>
-    <input id="libName">
-    <label for="libDescription">説明</label>
-    <input id="libDescription">
-
-    <div id="libSkillFields">
-      <label for="libPrompt">プロンプト</label>
-      <textarea id="libPrompt" style="min-height:130px"
-        placeholder="エージェントへの指示テンプレート"></textarea>
-      <label for="libTools">使うツール（カンマ区切り）</label>
-      <input id="libTools" placeholder="例: search_text, read_file, run_command">
-    </div>
-
-    <div id="libMacroFields" hidden>
-      <label for="libParams">パラメータ（カンマ区切り、ステップ内で {{名前}} として使えます）</label>
-      <input id="libParams" placeholder="例: workspace, branch">
-    </div>
-
-    <div id="libStepsFields" hidden>
-      <label>ステップ</label>
-      <div id="libSteps"></div>
-      <div class="row">
-        <button id="libAddStepBtn">ステップを追加</button>
-      </div>
-    </div>
-
-    <div class="row">
-      <button id="libSaveBtn" class="primary">保存</button>
-      <button id="libTemplateBtn">例を入れる</button>
-      <button id="libCancelBtn" hidden>編集をやめる</button>
-      <span id="libFormStatus" class="status"></span>
-    </div>
-    <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="notify" aria-label="通知・言語設定">
-<div class="dialog-head"><h2>通知・言語設定</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="notify" class="panel" id="notifySection" hidden>
+  <div class="settings-panel" data-settings-panel="notify" role="tabpanel">
+<section data-panel="notify" class="panel" id="notifySection" hidden>
     <h2>通知設定</h2>
     <p class="status">リマインド・スケジュール・タスク完了などの通知先を設定します。</p>
     <h3 style="font-size:14px;margin:16px 0 4px">この端末のプッシュ通知</h3>
@@ -545,10 +438,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     </div>
     <p class="status">メール通知は、サーバー側でメール送信が設定されている場合に送られます。
       未設定の場合は送信されず、その旨が結果に表示されます。</p>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="token" aria-label="トークン使用量">
-<div class="dialog-head"><h2>トークン使用量</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="token" class="panel" id="tokenSection" hidden>
+  </section>
+  </div>
+  <div class="settings-panel" data-settings-panel="token" role="tabpanel" hidden>
+<section data-panel="token" class="panel" id="tokenSection" hidden>
     <h2>トークン使用量</h2>
     <p class="status" id="tokenUsageLabel">確認中…</p>
     <div class="row" style="margin-top:8px">
@@ -561,31 +454,21 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="tokenUsageStatus" class="status"></span>
     </div>
     <p class="status">週は月曜00:00 UTCに切り替わります。上限は管理者がユーザー毎に設定します（既定は無制限）。</p>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="schedule" aria-label="スケジュール / リマインド">
-<div class="dialog-head"><h2>スケジュール / リマインド</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="schedule" class="panel" id="scheduleSection" hidden>
-    <h2>スケジュール / リマインド</h2>
-    <p class="status">現在はこのブラウザに保存した分だけのローカル表示です
-      （サーバーとの同期APIは未接続のため、他の端末とは共有されません）。</p>
-    <ul id="scheduleList" class="plain" style="margin-top:12px"></ul>
-    <label for="scheduleTitle">タイトル</label>
-    <input id="scheduleTitle" placeholder="例: 免許更新">
-    <label for="scheduleAt">日時</label>
-    <input id="scheduleAt" type="datetime-local">
-    <label for="scheduleKind">種別</label>
-    <select id="scheduleKind">
-      <option value="reminder">リマインド</option>
-      <option value="schedule">スケジュール</option>
-    </select>
-    <div class="row">
-      <button id="scheduleAddBtn" class="primary">追加</button>
-      <span id="scheduleStatus" class="status"></span>
+  </section>
+  </div>
+  <div class="settings-panel" data-settings-panel="devices" role="tabpanel" hidden>
+<section data-panel="devices" class="panel">
+    <h2>デバイス</h2>
+    <div class="row" style="margin-top:0">
+      <button id="registerBtn">この端末を登録</button>
+      <button id="devicesBtn">一覧を更新</button>
+      <span id="deviceStatus" class="status"></span>
     </div>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="alarm" aria-label="アラーム">
-<div class="dialog-head"><h2>アラーム</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section data-panel="alarm" class="panel">
+    <ul id="deviceList" class="plain" style="margin-top:12px"></ul>
+  </section>
+  </div>
+  <div class="settings-panel" data-settings-panel="alarm" role="tabpanel" hidden>
+<section data-panel="alarm" class="panel">
     <h2>アラーム</h2>
     <label class="check"><input type="checkbox" id="alarmAuto" checked>
       承認要求・タスク完了の通知で自動的に大きい音を鳴らす</label>
@@ -596,10 +479,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     </div>
     <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
       ブラウザでは端末の音量やマナーモードは上書きできません。</p>
-  </section></div></dialog>
-<dialog class="app-dialog" data-dialog="admin" aria-label="サーバー設定（管理者）">
-<div class="dialog-head"><h2>サーバー設定（管理者）</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
-<div class="dialog-body"><section id="adminSection" hidden>
+  </section>
+  </div>
+  <div class="settings-panel" data-settings-panel="admin" role="tabpanel" hidden>
+<section id="adminSection" hidden>
     <h2>サーバー設定（管理者）</h2>
 
     <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
@@ -724,6 +607,122 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="adminUsersStatus" class="status"></span>
     </div>
     <ul id="adminUserList" class="plain" style="margin-top:12px"></ul>
+  </section>
+  </div>
+</div></dialog>
+<div class="content-inner" id="panelWrap">
+<dialog class="app-dialog" data-dialog="screenshot" aria-label="リモート画面確認">
+<div class="dialog-head"><h2>リモート画面確認</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="screenshot" class="panel">
+    <h2>リモート画面確認</h2>
+    <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
+      応答が無い場合は30秒でタイムアウトします。</p>
+    <div class="row" style="margin-top:8px">
+      <button id="screenshotBtn" class="primary">実行デバイスの画面を見る</button>
+      <label class="check"><input type="checkbox" id="screenshotAuto">
+        自動更新（10秒ごと）</label>
+      <span id="screenshotStatus" class="status"></span>
+    </div>
+    <div class="screenshot-view">
+      <img id="screenshotImg" alt="実行デバイスの画面" hidden>
+      <div id="screenshotMeta" class="meta"></div>
+    </div>
+    <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
+      当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
+      引き上げてください。</p>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="knowhow" aria-label="ノウハウ">
+<div class="dialog-head"><h2>ノウハウ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="knowhow" class="panel">
+    <h2>ノウハウ</h2>
+    <div class="row" style="margin-top:0">
+      <button id="knowhowBtn">一覧を更新</button>
+      <span id="knowhowStatus" class="status"></span>
+    </div>
+    <ul id="knowhowList" class="plain" style="margin-top:12px"></ul>
+    <label for="khTitle">タイトル</label>
+    <input id="khTitle">
+    <label for="khBody">本文（要約・手順・失敗パターン等。生ログは載せない）</label>
+    <textarea id="khBody"></textarea>
+    <label for="khTags">タグ（カンマ区切り）</label>
+    <input id="khTags">
+    <div class="row">
+      <button id="khShareBtn" class="primary">共有する</button>
+    </div>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="library" aria-label="ライブラリ">
+<div class="dialog-head"><h2>ライブラリ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="library" class="panel" id="librarySection" hidden>
+    <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
+    <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
+    <div class="tabs" style="margin-top:10px">
+      <button data-lib-tab="skill" class="active">スキル</button>
+      <button data-lib-tab="pipeline">パイプライン</button>
+      <button data-lib-tab="macro">マクロ</button>
+    </div>
+    <label for="libSearch">検索</label>
+    <input id="libSearch" placeholder="名前・説明で絞り込み">
+    <div class="row">
+      <button id="libReloadBtn">一覧を更新</button>
+      <span id="libStatus" class="status"></span>
+    </div>
+    <ul id="libList" class="plain" style="margin-top:12px"></ul>
+
+    <h3 id="libFormTitle" style="font-size:14px;margin:24px 0 4px">新規作成</h3>
+    <label for="libName">名前</label>
+    <input id="libName">
+    <label for="libDescription">説明</label>
+    <input id="libDescription">
+
+    <div id="libSkillFields">
+      <label for="libPrompt">プロンプト</label>
+      <textarea id="libPrompt" style="min-height:130px"
+        placeholder="エージェントへの指示テンプレート"></textarea>
+      <label for="libTools">使うツール（カンマ区切り）</label>
+      <input id="libTools" placeholder="例: search_text, read_file, run_command">
+    </div>
+
+    <div id="libMacroFields" hidden>
+      <label for="libParams">パラメータ（カンマ区切り、ステップ内で {{名前}} として使えます）</label>
+      <input id="libParams" placeholder="例: workspace, branch">
+    </div>
+
+    <div id="libStepsFields" hidden>
+      <label>ステップ</label>
+      <div id="libSteps"></div>
+      <div class="row">
+        <button id="libAddStepBtn">ステップを追加</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <button id="libSaveBtn" class="primary">保存</button>
+      <button id="libTemplateBtn">例を入れる</button>
+      <button id="libCancelBtn" hidden>編集をやめる</button>
+      <span id="libFormStatus" class="status"></span>
+    </div>
+    <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="schedule" aria-label="スケジュール / リマインド">
+<div class="dialog-head"><h2>スケジュール / リマインド</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="schedule" class="panel" id="scheduleSection" hidden>
+    <h2>スケジュール / リマインド</h2>
+    <p class="status">現在はこのブラウザに保存した分だけのローカル表示です
+      （サーバーとの同期APIは未接続のため、他の端末とは共有されません）。</p>
+    <ul id="scheduleList" class="plain" style="margin-top:12px"></ul>
+    <label for="scheduleTitle">タイトル</label>
+    <input id="scheduleTitle" placeholder="例: 免許更新">
+    <label for="scheduleAt">日時</label>
+    <input id="scheduleAt" type="datetime-local">
+    <label for="scheduleKind">種別</label>
+    <select id="scheduleKind">
+      <option value="reminder">リマインド</option>
+      <option value="schedule">スケジュール</option>
+    </select>
+    <div class="row">
+      <button id="scheduleAddBtn" class="primary">追加</button>
+      <span id="scheduleStatus" class="status"></span>
+    </div>
   </section></div></dialog>
 <dialog class="app-dialog" data-dialog="log" aria-label="ログ">
 <div class="dialog-head"><h2>ログ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>

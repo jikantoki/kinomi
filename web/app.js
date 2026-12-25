@@ -260,6 +260,7 @@ function resetServerScopedState() {
   lastPublicSettings = null;
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
   $('adminSection').hidden = true;
+  renderAdminTabVisibility(false);
   $('librarySection').hidden = true;
   $('notifySection').hidden = true;
   $('scheduleSection').hidden = true;
@@ -605,8 +606,45 @@ function renderSignupAvailability(settings) {
     : 'このサーバーでは新規アカウント登録が無効化されています。管理者にアカウント作成を依頼してください。';
 }
 
+// 設定ダイアログのタブ。タブ内に設定項目をそのまま表示し、二重ダイアログにしない。
+const SETTINGS_TABS = ['notify', 'token', 'devices', 'alarm', 'admin'];
+let settingsTab = 'notify';
+
+function selectSettingsTab(name) {
+  // admin以外（タブ非表示）では管理者タブを選べない
+  const adminTab = document.querySelector('[data-settings-tab="admin"]');
+  if (!SETTINGS_TABS.includes(name) || (name === 'admin' && adminTab?.hidden)) {
+    name = 'notify';
+  }
+  settingsTab = name;
+  document.querySelectorAll('[data-settings-tab]').forEach((b) => {
+    const active = b.dataset.settingsTab === name;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.settingsPanel !== name;
+  });
+}
+
+function renderAdminTabVisibility(show) {
+  const adminTab = document.querySelector('[data-settings-tab="admin"]');
+  if (adminTab) adminTab.hidden = !show;
+  if (!show && settingsTab === 'admin') selectSettingsTab('notify');
+}
+
+function openSettings(name = settingsTab) {
+  if (!store.token) return; // 未ログインでは設定ダイアログを開かない
+  selectSettingsTab(name);
+  const dlg = $('settingsDialog');
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
+  else dlg.setAttribute('open', '');
+}
+
 function openDialog(name) {
   if (!store.token) return; // 未ログインでは設定系ダイアログを開かない
+  // 設定系（通知・使用量・デバイス・アラーム・管理者）は設定ダイアログの該当タブを開く
+  if (SETTINGS_TABS.includes(name)) { openSettings(name); return; }
   const dlg = document.querySelector(`dialog[data-dialog="${name}"]`);
   if (!dlg) return;
   if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
@@ -726,6 +764,7 @@ function logout() {
   // 別ユーザーのログイン時に前ユーザーの分を同期しないよう、ローカル分も消す
   if (typeof clearScheduleSyncLocal === 'function') clearScheduleSyncLocal();
   $('adminSection').hidden = true;
+  renderAdminTabVisibility(false);
   $('librarySection').hidden = true;
   $('notifySection').hidden = true;
   $('scheduleSection').hidden = true;
@@ -966,6 +1005,7 @@ async function refreshAdminSection() {
   }
   const show = lib.canShowAdmin(currentUser);
   $('adminSection').hidden = !show;
+  renderAdminTabVisibility(show);
   if (!show) return;
   renderWizard();
   await loadAdminSettings();
@@ -2257,34 +2297,11 @@ $('instruction').addEventListener('keydown', (e) => {
     guard('taskStatus', sendTask)();
   }
 });
-let settingsTab = 'notify';
-const settingsTabNotes = {
-  notify: '通知・回答言語・口調などのユーザー設定を開きます。',
-  token: '週次トークン使用量と上限を確認します。',
-  devices: 'この端末の登録と実行デバイス一覧を開きます。',
-  alarm: '完了・承認要求のアラーム設定を開きます。',
-  admin: 'サーバー設定・ユーザー管理（管理者のみ）を開きます。',
-};
-$('settingsOpenBtn').onclick = () => {
-  if (!store.token) return;
-  const dlg = $('settingsDialog');
-  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
-  else dlg.setAttribute('open', '');
-};
+$('settingsOpenBtn').onclick = () => openSettings();
 document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
-  btn.onclick = () => {
-    settingsTab = btn.dataset.settingsTab;
-    document.querySelectorAll('[data-settings-tab]').forEach((b) =>
-      b.classList.toggle('active', b === btn));
-    $('settingsTabNote').textContent = settingsTabNotes[settingsTab] || '';
-  };
+  btn.onclick = () => selectSettingsTab(btn.dataset.settingsTab);
 });
-$('settingsTabOpenBtn').onclick = () => openDialog(settingsTab);
-$('settingsDialog').querySelector('[data-dialog-close]')
-  ?.addEventListener('click', () => $('settingsDialog').close());
-$('settingsDialog').addEventListener('click', (e) => {
-  if (e.target === $('settingsDialog')) $('settingsDialog').close();
-});
+selectSettingsTab(settingsTab);
 renderChat();
 renderAuthView();
 
