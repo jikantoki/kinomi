@@ -224,6 +224,33 @@ export function createTools({ workspace, permissionSettings, requestApproval, ap
       await gui().key({ keys, expectTitle });
       return { ok: true, output: `キー送信: ${keys.join('+')}` };
     },
+    async gui_ui_tree({ maxElements, maxDepth, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
+      const r = await gui().uiTree({ maxElements, maxDepth, expectTitle });
+      const lines = (r.elements || []).map((e) =>
+        `${'  '.repeat(e.depth || 0)}[${e.controlType}] 「${e.name}」 rect=(${e.rect.left},${e.rect.top})-(${e.rect.right},${e.rect.bottom}) center=(${e.center.x},${e.center.y})${e.invoke ? ' invoke可' : ''}${e.value ? ' value可' : ''}${e.enabled ? '' : ' 無効'}${e.offscreen ? ' 画面外' : ''}`);
+      return { ok: true, output: `前面: ${JSON.stringify(r.foreground)} / 走査${r.scanned}件・表示${r.count}件${r.truncated ? '（上限で打ち切り）' : ''}\n${lines.join('\n') || '(要素なし。UIAが届かない画面の可能性)'}`.slice(0, MAX_OUTPUT_CHARS) };
+    },
+    async gui_ui_find({ name, controlType, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
+      const r = await gui().uiFind({ name, controlType, expectTitle });
+      if (!r.count) return { ok: false, output: `UI要素が見つかりません: name=「${name || ''}」 controlType=「${controlType || ''}」。gui_ui_treeで一覧を確認するか、UIAが届かない画面なら座標クリックを使ってください` };
+      return { ok: true, output: JSON.stringify(r.elements, null, 2).slice(0, MAX_OUTPUT_CHARS) };
+    },
+    async gui_ui_invoke({ name, controlType, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
+      const r = await gui().uiInvoke({ name, controlType, expectTitle });
+      return { ok: true, output: `UI要素を押しました（${r.method}）: [${r.element.controlType}] 「${r.element.name}」` };
+    },
+    async gui_ui_set_value({ name, controlType, text, expectTitle } = {}) {
+      const unsupported = guiUnsupported();
+      if (unsupported) return unsupported;
+      const r = await gui().uiSetValue({ name, controlType, text, expectTitle });
+      return { ok: true, output: `UI要素へテキストを設定しました（${r.method}）: [${r.element.controlType}] 「${r.element.name}」` };
+    },
     async conflict_list() {
       const files = await listConflicts(root);
       return { ok: true, output: files.length ? files.join('\n') : '競合はありません' };
@@ -336,9 +363,13 @@ export const TOOL_DEFS = {
   verify_commands: { type: 'function', function: { name: 'verify_commands', description: 'ワークスペースの検証コマンド候補（テスト/ビルド等）を検出する', parameters: { type: 'object', properties: {} } } },
   gui_foreground: { type: 'function', function: { name: 'gui_foreground', description: '前面ウィンドウのタイトル等を取得する。GUI操作前に必ず確認', parameters: { type: 'object', properties: {} } } },
   gui_screenshot: { type: 'function', function: { name: 'gui_screenshot', description: '画面スクリーンショットを撮ってワークスペースに保存する', parameters: { type: 'object', properties: {} } } },
-  gui_click: { type: 'function', function: { name: 'gui_click', description: '指定座標をクリック。expectTitleで前面ウィンドウを照合し不一致なら入力しない', parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, expectTitle: { type: 'string' } }, required: ['x', 'y'] } } },
+  gui_click: { type: 'function', function: { name: 'gui_click', description: '指定座標をクリック。UI Automationで要素が取れる画面ではgui_ui_invokeを優先し、これはリモートデスクトップ/ゲーム等UIAが届かない画面用。expectTitleで前面ウィンドウを照合し不一致なら入力しない', parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, expectTitle: { type: 'string' } }, required: ['x', 'y'] } } },
   gui_type: { type: 'function', function: { name: 'gui_type', description: 'テキストを入力する。expectTitleで前面照合', parameters: { type: 'object', properties: { text: { type: 'string' }, expectTitle: { type: 'string' } }, required: ['text'] } } },
   gui_key: { type: 'function', function: { name: 'gui_key', description: 'キー送信。例 keys=["ctrl","s"]。expectTitleで前面照合', parameters: { type: 'object', properties: { keys: { type: 'array', items: { type: 'string' } }, expectTitle: { type: 'string' } }, required: ['keys'] } } },
+  gui_ui_tree: { type: 'function', function: { name: 'gui_ui_tree', description: 'UI Automationで前面ウィンドウ配下の要素一覧（名前・種別・矩形座標・Invoke/Value可否）を取得する。GUI操作では座標クリックの前にまずこれで要素矩形を確認すること。要素が取れない画面（リモートデスクトップ/ゲーム/Canvas）でのみ座標クリックへ落とす', parameters: { type: 'object', properties: { maxElements: { type: 'number', description: '取得上限（既定200、最大1000）' }, maxDepth: { type: 'number', description: '深さ上限（既定6、最大20）' }, expectTitle: { type: 'string' } } } } },
+  gui_ui_find: { type: 'function', function: { name: 'gui_ui_find', description: 'UI Automationで要素を名前部分一致＋種別（Button/Edit等）で検索し矩形を返す。座標クリックの前に要素位置の確認に使う', parameters: { type: 'object', properties: { name: { type: 'string', description: '要素名の部分一致' }, controlType: { type: 'string', description: 'Button/Edit/CheckBox等の種別' }, expectTitle: { type: 'string' } } } } },
+  gui_ui_invoke: { type: 'function', function: { name: 'gui_ui_invoke', description: 'UI AutomationのInvokeパターンでボタン等を押す（無ければ要素矩形の中心クリックへ自動フォールバック）。座標を推定してgui_clickするより優先すること。expectTitleで前面照合', parameters: { type: 'object', properties: { name: { type: 'string' }, controlType: { type: 'string' }, expectTitle: { type: 'string' } } } } },
+  gui_ui_set_value: { type: 'function', function: { name: 'gui_ui_set_value', description: 'UI AutomationのValueパターンで入力欄へテキストを設定する（無ければフォーカス＋入力へ自動フォールバック）。expectTitleで前面照合', parameters: { type: 'object', properties: { name: { type: 'string' }, controlType: { type: 'string' }, text: { type: 'string' }, expectTitle: { type: 'string' } }, required: ['text'] } } },
   conflict_list: { type: 'function', function: { name: 'conflict_list', description: 'マージ競合ファイル一覧', parameters: { type: 'object', properties: {} } } },
   conflict_read: { type: 'function', function: { name: 'conflict_read', description: '競合ファイルのours/theirs/baseと競合区間を読む', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
   conflict_resolve: { type: 'function', function: { name: 'conflict_resolve', description: '競合を解決する。contentに解決後全文、またはstrategy=ours/theirs。競合マーカー残しは拒否される', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' }, strategy: { type: 'string' } }, required: ['path'] } } },
@@ -388,7 +419,7 @@ export const TOOL_DEFS = {
 export const PHASE_TOOLS = {
   investigate: ['list_files', 'read_file', 'search_text', 'web_fetch', 'browser_text', 'excel_read', 'git_status', 'conflict_list', 'conflict_read', 'review_diff', 'verify_commands', 'set_phase'],
   plan: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'verify_commands', 'set_phase'],
-  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'gui_foreground', 'gui_screenshot', 'gui_click', 'gui_type', 'gui_key', 'conflict_list', 'conflict_read', 'conflict_resolve', 'review_diff', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
+  implement: ['list_files', 'read_file', 'search_text', 'web_fetch', 'excel_read', 'git_status', 'gui_foreground', 'gui_screenshot', 'gui_ui_tree', 'gui_ui_find', 'gui_ui_invoke', 'gui_ui_set_value', 'gui_click', 'gui_type', 'gui_key', 'conflict_list', 'conflict_read', 'conflict_resolve', 'review_diff', 'apply_patch', 'create_file', 'run_command', 'set_phase'],
   verify: ['list_files', 'read_file', 'search_text', 'browser_text', 'git_status', 'gui_foreground', 'gui_screenshot', 'conflict_list', 'review_diff', 'verify_commands', 'run_command', 'set_phase', 'finish'],
   report: ['finish'],
 };

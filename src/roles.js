@@ -5,7 +5,7 @@ import { estimateTokens } from './llm.js';
 
 const READ_TOOLS = ['list_files', 'read_file', 'search_text', 'excel_read', 'git_status', 'verify_commands'];
 const SEARCH_TOOLS = ['web_fetch', 'browser_text'];
-export const EDIT_TOOLS = ['apply_patch', 'create_file', 'conflict_resolve', 'gui_click', 'gui_type', 'gui_key'];
+export const EDIT_TOOLS = ['apply_patch', 'create_file', 'conflict_resolve', 'gui_click', 'gui_type', 'gui_key', 'gui_ui_invoke', 'gui_ui_set_value'];
 
 export const ROLES = {
   dialogue: {
@@ -33,7 +33,7 @@ export const ROLES = {
     label: '実装役',
     prompt: 'あなたは実装役です。渡された1実装単位だけを実装し、検証を通してください。範囲外の書き込み・push・公開はしません。変更が1単位の上限を超えそうになったら、そこで区切って検証し、残りは新しい単位として分割へ戻してください。',
     tools: [...READ_TOOLS, 'conflict_list', 'conflict_read', 'conflict_resolve', 'review_diff',
-      'gui_foreground', 'gui_screenshot', 'gui_click', 'gui_type', 'gui_key',
+      'gui_foreground', 'gui_screenshot', 'gui_ui_tree', 'gui_ui_find', 'gui_ui_invoke', 'gui_ui_set_value', 'gui_click', 'gui_type', 'gui_key',
       'apply_patch', 'create_file', 'run_command', 'set_phase'],
     contextPolicy: 'その単位に必要なファイル全文と直近エラーだけ',
     permissionCeiling: ['read', 'write', 'script', 'git-read', 'git-write'],

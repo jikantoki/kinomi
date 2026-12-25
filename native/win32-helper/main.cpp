@@ -3,6 +3,7 @@
 //   要求: {"id":1,"cmd":"click","args":{"x":100,"y":200,"button":"left","expectTitle":"メモ帳"}}
 //   応答: {"id":1,"ok":true,"result":{...}} / {"id":1,"ok":false,"error":"...","code":"..."}
 // コマンド: ping / foreground / screenshot / move / click / type / key / scroll / alarm
+//           ui_tree / ui_find / ui_invoke / ui_set_value（UI Automation）
 // 入力系は expectTitle 指定時、前面ウィンドウのタイトルが部分一致しないと入力せずエラー。
 // 外部依存なし（Win32 API + WIC のみ）。ビルドは build.ps1 参照。
 
@@ -17,6 +18,7 @@
 
 #include <windows.h>
 #include <wincodec.h>
+#include <UIAutomation.h>
 
 #include <cctype>
 #include <cstdint>
@@ -32,6 +34,8 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "uiautomationcore.lib")
+#pragma comment(lib, "oleaut32.lib")
 
 namespace {
 
@@ -636,6 +640,222 @@ bool capturePng(std::vector<unsigned char>& pngOut, int& widthOut, int& heightOu
   return true;
 }
 
+
+// ---------- UI Automation（要素単位の操作） ----------
+// 座標推定ではなく、ボタン・入力欄等の要素矩形とパターン（Invoke/Value）で操作する。
+// リモートデスクトップ内・Canvas・ゲーム等、要素が取れない画面では空/未検出を返し、
+// 呼び出し側が座標クリックへ落とす。COMはmainで初期化済み（STA）。
+
+IUIAutomation* g_uia = nullptr;
+
+bool ensureUia(std::string& errMessage) {
+  if (g_uia) return true;
+  HRESULT hr = CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&g_uia));
+  if (FAILED(hr) || !g_uia) {
+    errMessage = "UI Automationを初期化できません";
+    return false;
+  }
+  return true;
+}
+
+std::string controlTypeName(CONTROLTYPEID id) {
+  switch (id) {
+    case UIA_ButtonControlTypeId: return "Button";
+    case UIA_CalendarControlTypeId: return "Calendar";
+    case UIA_CheckBoxControlTypeId: return "CheckBox";
+    case UIA_ComboBoxControlTypeId: return "ComboBox";
+    case UIA_EditControlTypeId: return "Edit";
+    case UIA_HyperlinkControlTypeId: return "Hyperlink";
+    case UIA_ImageControlTypeId: return "Image";
+    case UIA_ListItemControlTypeId: return "ListItem";
+    case UIA_ListControlTypeId: return "List";
+    case UIA_MenuControlTypeId: return "Menu";
+    case UIA_MenuBarControlTypeId: return "MenuBar";
+    case UIA_MenuItemControlTypeId: return "MenuItem";
+    case UIA_ProgressBarControlTypeId: return "ProgressBar";
+    case UIA_RadioButtonControlTypeId: return "RadioButton";
+    case UIA_ScrollBarControlTypeId: return "ScrollBar";
+    case UIA_SliderControlTypeId: return "Slider";
+    case UIA_SpinnerControlTypeId: return "Spinner";
+    case UIA_StatusBarControlTypeId: return "StatusBar";
+    case UIA_TabControlTypeId: return "Tab";
+    case UIA_TabItemControlTypeId: return "TabItem";
+    case UIA_TextControlTypeId: return "Text";
+    case UIA_ToolBarControlTypeId: return "ToolBar";
+    case UIA_ToolTipControlTypeId: return "ToolTip";
+    case UIA_TreeControlTypeId: return "Tree";
+    case UIA_TreeItemControlTypeId: return "TreeItem";
+    case UIA_CustomControlTypeId: return "Custom";
+    case UIA_GroupControlTypeId: return "Group";
+    case UIA_ThumbControlTypeId: return "Thumb";
+    case UIA_DataGridControlTypeId: return "DataGrid";
+    case UIA_DataItemControlTypeId: return "DataItem";
+    case UIA_DocumentControlTypeId: return "Document";
+    case UIA_SplitButtonControlTypeId: return "SplitButton";
+    case UIA_WindowControlTypeId: return "Window";
+    case UIA_PaneControlTypeId: return "Pane";
+    case UIA_HeaderControlTypeId: return "Header";
+    case UIA_HeaderItemControlTypeId: return "HeaderItem";
+    case UIA_TableControlTypeId: return "Table";
+    case UIA_TitleBarControlTypeId: return "TitleBar";
+    case UIA_SeparatorControlTypeId: return "Separator";
+    default: return "Unknown(" + std::to_string(id) + ")";
+  }
+}
+
+struct UiElementInfo {
+  std::string name;
+  std::string controlType;
+  RECT rect{0, 0, 0, 0};
+  bool invoke = false;
+  bool value = false;
+  bool enabled = false;
+  bool offscreen = false;
+  int depth = 0;
+};
+
+UiElementInfo readElementInfo(IUIAutomationElement* el, int depth) {
+  UiElementInfo info;
+  info.depth = depth;
+  BSTR name = nullptr;
+  if (SUCCEEDED(el->get_CurrentName(&name)) && name) {
+    info.name = wideToUtf8(std::wstring(name, SysStringLen(name)));
+    SysFreeString(name);
+  }
+  CONTROLTYPEID typeId = 0;
+  if (SUCCEEDED(el->get_CurrentControlType(&typeId))) info.controlType = controlTypeName(typeId);
+  RECT rect{0, 0, 0, 0};
+  if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rect))) info.rect = rect;
+  BOOL b = FALSE;
+  if (SUCCEEDED(el->get_CurrentIsInvokePatternAvailable(&b))) info.invoke = b != FALSE;
+  b = FALSE;
+  if (SUCCEEDED(el->get_CurrentIsValuePatternAvailable(&b))) info.value = b != FALSE;
+  b = FALSE;
+  if (SUCCEEDED(el->get_CurrentIsEnabled(&b))) info.enabled = b != FALSE;
+  b = FALSE;
+  if (SUCCEEDED(el->get_CurrentIsOffscreen(&b))) info.offscreen = b != FALSE;
+  return info;
+}
+
+std::string uiElementJson(const UiElementInfo& info) {
+  return "{\"name\":" + jsonEscape(info.name) +
+         ",\"controlType\":" + jsonEscape(info.controlType) +
+         ",\"rect\":{\"left\":" + std::to_string(info.rect.left) +
+         ",\"top\":" + std::to_string(info.rect.top) +
+         ",\"right\":" + std::to_string(info.rect.right) +
+         ",\"bottom\":" + std::to_string(info.rect.bottom) +
+         ",\"width\":" + std::to_string(info.rect.right - info.rect.left) +
+         ",\"height\":" + std::to_string(info.rect.bottom - info.rect.top) + "}" +
+         ",\"center\":{\"x\":" + std::to_string((info.rect.left + info.rect.right) / 2) +
+         ",\"y\":" + std::to_string((info.rect.top + info.rect.bottom) / 2) + "}" +
+         ",\"invoke\":" + (info.invoke ? "true" : "false") +
+         ",\"value\":" + (info.value ? "true" : "false") +
+         ",\"enabled\":" + (info.enabled ? "true" : "false") +
+         ",\"offscreen\":" + (info.offscreen ? "true" : "false") +
+         ",\"depth\":" + std::to_string(info.depth) + "}";
+}
+
+// 前面ウィンドウのルート要素。失敗時は nullptr と理由。
+IUIAutomationElement* foregroundElement(std::string& errMessage) {
+  if (!ensureUia(errMessage)) return nullptr;
+  HWND hwnd = GetForegroundWindow();
+  if (!hwnd) { errMessage = "前面ウィンドウがありません"; return nullptr; }
+  IUIAutomationElement* root = nullptr;
+  HRESULT hr = g_uia->ElementFromHandle(hwnd, &root);
+  if (FAILED(hr) || !root) {
+    errMessage = "前面ウィンドウのUI要素を取得できません（UIAが届かない画面の可能性）";
+    return nullptr;
+  }
+  return root;
+}
+
+struct UiWalkLimits {
+  int maxElements = 200;
+  int maxDepth = 6;
+};
+
+UiWalkLimits uiLimitsFromArgs(const Value& args) {
+  UiWalkLimits lim;
+  double n = args.getNum("maxElements", lim.maxElements);
+  if (n > 0) lim.maxElements = (int)n;
+  if (lim.maxElements > 1000) lim.maxElements = 1000;
+  double d = args.getNum("maxDepth", lim.maxDepth);
+  if (d >= 0) lim.maxDepth = (int)d;
+  if (lim.maxDepth > 20) lim.maxDepth = 20;
+  return lim;
+}
+
+// ControlViewで深さ優先走査。visit(info, element) が false を返したら打ち切る。
+// element の所有権は走査側にあり、visit内でのみ有効（保持する場合はAddRef）。
+template <typename Visit>
+int walkUiTree(IUIAutomationElement* root, const UiWalkLimits& lim, Visit&& visit) {
+  ComPtr<IUIAutomationTreeWalker> walker;
+  if (FAILED(g_uia->get_ControlViewWalker(&walker)) || !walker) return 0;
+  int count = 0;
+  // 再帰ではなく明示スタックで深さ暴走を防ぐ
+  struct Frame { IUIAutomationElement* el; int depth; };
+  std::vector<Frame> stack;
+  root->AddRef();
+  stack.push_back({root, 0});
+  while (!stack.empty() && count < lim.maxElements) {
+    Frame frame = stack.back();
+    stack.pop_back();
+    count++;
+    bool keepGoing = visit(readElementInfo(frame.el, frame.depth), frame.el);
+    if (keepGoing && frame.depth < lim.maxDepth) {
+      // 子を逆順に積んで表示順を保つ
+      std::vector<IUIAutomationElement*> children;
+      IUIAutomationElement* child = nullptr;
+      if (SUCCEEDED(walker->GetFirstChildElement(frame.el, &child)) && child) {
+        while (child) {
+          children.push_back(child);
+          IUIAutomationElement* next = nullptr;
+          HRESULT hr = walker->GetNextSiblingElement(child, &next);
+          if (FAILED(hr)) next = nullptr;
+          child = next;
+          if ((int)children.size() > lim.maxElements) break;
+        }
+      }
+      for (auto it = children.rbegin(); it != children.rend(); ++it) {
+        stack.push_back({*it, frame.depth + 1});
+      }
+    }
+    frame.el->Release();
+  }
+  for (auto& frame : stack) frame.el->Release();
+  return count;
+}
+
+bool uiMatches(const UiElementInfo& info, const std::string& namePart,
+               const std::string& controlType) {
+  if (!controlType.empty() && info.controlType != controlType) return false;
+  if (!namePart.empty() && info.name.find(namePart) == std::string::npos) return false;
+  return true;
+}
+
+// 名前部分一致＋種別で最初の要素を探す。見つかれば AddRef 済みで返す。
+IUIAutomationElement* findUiElement(const std::string& namePart,
+                                    const std::string& controlType,
+                                    const UiWalkLimits& lim,
+                                    UiElementInfo& foundInfo,
+                                    std::string& errMessage) {
+  IUIAutomationElement* root = foregroundElement(errMessage);
+  if (!root) return nullptr;
+  IUIAutomationElement* found = nullptr;
+  walkUiTree(root, lim, [&](const UiElementInfo& info, IUIAutomationElement* el) {
+    if (uiMatches(info, namePart, controlType)) {
+      foundInfo = info;
+      el->AddRef();
+      found = el;
+      return false;
+    }
+    return true;
+  });
+  root->Release();
+  return found;
+}
+
 // ---------- コマンド処理 ----------
 
 void handleRequest(const Value& req) {
@@ -724,6 +944,105 @@ void handleRequest(const Value& req) {
     return;
   }
 
+
+  if (cmd == "ui_tree" || cmd == "ui_find") {
+    std::string err;
+    if (!checkExpectTitle(args, err)) {
+      sendError(id, "foreground_mismatch", err);
+      return;
+    }
+    IUIAutomationElement* root = foregroundElement(err);
+    if (!root) { sendError(id, "ui_unavailable", err); return; }
+    UiWalkLimits lim = uiLimitsFromArgs(args);
+    std::string namePart = args.getStr("name");
+    std::string controlType = args.getStr("controlType");
+    std::string items;
+    int matched = 0;
+    int scanned = walkUiTree(root, lim, [&](const UiElementInfo& info, IUIAutomationElement*) {
+      if (cmd == "ui_find" && !uiMatches(info, namePart, controlType)) return true;
+      if (matched > 0) items += ",";
+      items += uiElementJson(info);
+      matched++;
+      return matched < lim.maxElements;
+    });
+    root->Release();
+    sendOk(id, "{\"foreground\":" + foregroundJson(getForeground()) +
+               ",\"scanned\":" + std::to_string(scanned) +
+               ",\"count\":" + std::to_string(matched) +
+               ",\"truncated\":" + (scanned >= lim.maxElements ? "true" : "false") +
+               ",\"elements\":[" + items + "]}");
+    return;
+  }
+
+  if (cmd == "ui_invoke" || cmd == "ui_set_value") {
+    std::string err;
+    if (!checkExpectTitle(args, err)) {
+      sendError(id, "foreground_mismatch", err);
+      return;
+    }
+    std::string namePart = args.getStr("name");
+    std::string controlType = args.getStr("controlType");
+    if (namePart.empty() && controlType.empty()) {
+      sendError(id, "invalid_args", cmd + " には name（部分一致）か controlType が必要です");
+      return;
+    }
+    UiElementInfo info;
+    IUIAutomationElement* el = findUiElement(namePart, controlType, uiLimitsFromArgs(args), info, err);
+    if (!el) {
+      sendError(id, err.empty() ? "ui_not_found" : "ui_unavailable",
+                err.empty() ? ("UI要素が見つかりません: name=「" + namePart + "」 controlType=「" +
+                               controlType + "」。ui_treeで要素一覧を確認するか、"
+                               "UIAが届かない画面なら座標クリックを使ってください")
+                            : err);
+      return;
+    }
+    std::string method;
+    bool ok = false;
+    if (cmd == "ui_invoke") {
+      ComPtr<IUIAutomationInvokePattern> invoke;
+      if (SUCCEEDED(el->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke))) && invoke) {
+        ok = SUCCEEDED(invoke->Invoke());
+        method = "invoke";
+      }
+      if (!ok) {
+        int cx = (info.rect.left + info.rect.right) / 2;
+        int cy = (info.rect.top + info.rect.bottom) / 2;
+        if (info.rect.right > info.rect.left && info.rect.bottom > info.rect.top) {
+          ok = doClick(cx, cy, "left", false);
+          method = "click-fallback";
+        }
+      }
+    } else {
+      std::string text = args.getStr("text", args.getStr("value"));
+      ComPtr<IUIAutomationValuePattern> value;
+      BOOL readOnly = TRUE;
+      if (SUCCEEDED(el->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value))) && value &&
+          SUCCEEDED(value->get_CurrentIsReadOnly(&readOnly)) && !readOnly) {
+        ok = SUCCEEDED(value->SetValue(utf8ToWide(text).c_str()));
+        method = "value";
+      }
+      if (!ok) {
+        // フォーカスを移してから通常入力へ落とす
+        if (SUCCEEDED(el->SetFocus())) {
+          Sleep(50);
+          ok = doType(utf8ToWide(text));
+          method = "focus-type-fallback";
+        }
+      }
+    }
+    el->Release();
+    if (!ok) {
+      sendError(id, "ui_action_failed",
+                cmd + " に失敗しました（要素: 「" + info.name + "」 " + info.controlType +
+                "）。管理者権限アプリ（UIPI）やロック画面では操作できません");
+      return;
+    }
+    sendOk(id, "{\"done\":true,\"method\":" + jsonEscape(method) +
+               ",\"element\":" + uiElementJson(info) +
+               ",\"foreground\":" + foregroundJson(getForeground()) + "}");
+    return;
+  }
+
   sendError(id, "unknown_cmd", "不明なコマンドです: " + cmd);
 }
 
@@ -753,6 +1072,7 @@ int main() {
     }
     handleRequest(req);
   }
+  if (g_uia) { g_uia->Release(); g_uia = nullptr; }
   CoUninitialize();
   return 0;
 }

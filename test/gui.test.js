@@ -122,3 +122,57 @@ test('引数検証: 座標・button・keys', async () => {
   assert.throws(() => gui.type({}), (err) => err.code === 'invalid_args');
   gui.stop();
 });
+
+test('UI Automation: uiTree/uiFind/uiInvoke/uiSetValue の往復', async () => {
+  const spawnImpl = mockSpawn((cmd, args) => {
+    if (cmd === 'ui_tree') return { foreground: { title: 'メモ帳' }, scanned: 3, count: 3, truncated: false, elements: [] };
+    if (cmd === 'ui_find') return { count: 1, elements: [{ name: '保存', controlType: 'Button' }] };
+    if (cmd === 'ui_invoke') return { done: true, method: 'invoke', element: { name: args.name, controlType: 'Button' } };
+    if (cmd === 'ui_set_value') return { done: true, method: 'value', element: { name: args.name, controlType: 'Edit' } };
+    return {};
+  });
+  const gui = createGuiClient({ spawnImpl });
+  assert.equal((await gui.uiTree({ maxElements: 50 })).count, 3);
+  assert.equal((await gui.uiFind({ name: '保存', controlType: 'Button' })).count, 1);
+  assert.equal((await gui.uiInvoke({ name: '保存', expectTitle: 'メモ帳' })).method, 'invoke');
+  assert.equal((await gui.uiSetValue({ name: 'ファイル名', text: 'a.txt' })).method, 'value');
+  const reqs = spawnImpl.children[0].requests;
+  assert.deepEqual(reqs.map((r) => r.cmd), ['ui_tree', 'ui_find', 'ui_invoke', 'ui_set_value']);
+  assert.deepEqual(reqs[2].args, { name: '保存', expectTitle: 'メモ帳' });
+  assert.deepEqual(reqs[3].args, { name: 'ファイル名', text: 'a.txt' });
+  gui.stop();
+});
+
+test('UI Automation: 引数検証と未検出エラー', async () => {
+  const spawnImpl = mockSpawn(() => ({ error: 'UI要素が見つかりません', code: 'ui_not_found' }));
+  const gui = createGuiClient({ spawnImpl });
+  assert.throws(() => gui.uiFind({}), (err) => err.code === 'invalid_args');
+  assert.throws(() => gui.uiInvoke({}), (err) => err.code === 'invalid_args');
+  assert.throws(() => gui.uiSetValue({ name: 'x' }), (err) => err.code === 'invalid_args');
+  await assert.rejects(gui.uiInvoke({ name: '無いボタン' }), (err) => err.code === 'ui_not_found');
+  gui.stop();
+});
+
+test('UI Automationツール定義が実装フェーズで使える', async () => {
+  const { TOOL_DEFS, PHASE_TOOLS, createTools } = await import('../src/tools.js');
+  for (const name of ['gui_ui_tree', 'gui_ui_find', 'gui_ui_invoke', 'gui_ui_set_value']) {
+    assert.ok(TOOL_DEFS[name], name);
+    assert.ok(PHASE_TOOLS.implement.includes(name), name);
+  }
+  assert.match(TOOL_DEFS.gui_ui_tree.function.description, /座標クリックの前/);
+  const tools = createTools({
+    workspace: process.cwd(),
+    platformInfo: { capabilities: { gui: true }, shell: { kind: 'bash' } },
+    guiClient: {
+      uiTree: async () => ({
+        foreground: { title: 'メモ帳' }, scanned: 1, count: 1, truncated: false,
+        elements: [{ name: '保存', controlType: 'Button', rect: { left: 10, top: 20, right: 110, bottom: 50 }, center: { x: 60, y: 35 }, invoke: true, value: false, enabled: true, offscreen: false, depth: 1 }],
+      }),
+      uiFind: async () => ({ count: 0, elements: [] }),
+    },
+  });
+  const tree = await tools.gui_ui_tree({});
+  assert.match(tree.output, /\[Button\] 「保存」.*invoke可/);
+  const find = await tools.gui_ui_find({ name: '無い' });
+  assert.equal(find.ok, false);
+});

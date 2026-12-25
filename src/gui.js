@@ -3,6 +3,9 @@
 // 前提: Windows。ヘルパーは build.ps1 でビルドしておくこと。
 // 安全策: 入力系コマンドは expectTitle を渡すと、前面ウィンドウのタイトルが
 // 部分一致しない場合にヘルパー側が入力せずエラーにする。
+// UI Automation（uiTree/uiFind/uiInvoke/uiSetValue）は要素矩形・Invoke/Value
+// パターンで操作する本線。要素が取れない画面（リモートデスクトップ/ゲーム等）
+// では ui_not_found / ui_unavailable になり、座標クリックへ落とす。
 // 緊急停止は stop()（プロセス終了）。
 
 import { spawn } from 'node:child_process';
@@ -169,6 +172,50 @@ export function createGuiClient({
     scroll({ x, y, deltaY = 0, deltaX = 0, expectTitle } = {}) {
       checkPoint(x, y);
       return call('scroll', { x, y, deltaY, deltaX, ...(expectTitle ? { expectTitle } : {}) });
+    },
+    // ---- UI Automation ----
+    uiTree({ maxElements, maxDepth, expectTitle } = {}) {
+      return call('ui_tree', {
+        ...(maxElements !== undefined ? { maxElements } : {}),
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(expectTitle ? { expectTitle } : {}),
+      });
+    },
+    uiFind({ name, controlType, maxElements, maxDepth, expectTitle } = {}) {
+      if (!name && !controlType) {
+        throw new GuiError('uiFindには name（部分一致）か controlType が必要です', { code: 'invalid_args' });
+      }
+      return call('ui_find', {
+        ...(name ? { name } : {}),
+        ...(controlType ? { controlType } : {}),
+        ...(maxElements !== undefined ? { maxElements } : {}),
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(expectTitle ? { expectTitle } : {}),
+      });
+    },
+    uiInvoke({ name, controlType, expectTitle } = {}) {
+      if (!name && !controlType) {
+        throw new GuiError('uiInvokeには name（部分一致）か controlType が必要です', { code: 'invalid_args' });
+      }
+      return call('ui_invoke', {
+        ...(name ? { name } : {}),
+        ...(controlType ? { controlType } : {}),
+        ...(expectTitle ? { expectTitle } : {}),
+      });
+    },
+    uiSetValue({ name, controlType, text, expectTitle } = {}) {
+      if (!name && !controlType) {
+        throw new GuiError('uiSetValueには name（部分一致）か controlType が必要です', { code: 'invalid_args' });
+      }
+      if (typeof text !== 'string') {
+        throw new GuiError('uiSetValueには text（文字列）が必要です', { code: 'invalid_args' });
+      }
+      return call('ui_set_value', {
+        ...(name ? { name } : {}),
+        ...(controlType ? { controlType } : {}),
+        text,
+        ...(expectTitle ? { expectTitle } : {}),
+      });
     },
     stop() {
       if (!child) return;
