@@ -53,8 +53,8 @@ test('製作者情報ページが既存デザイン（テーマ・アイコン�
   assert.match(html, /class="theme-toggle"/);
   assert.match(html, /localStorage\.getItem\('kinomi\.theme'\)/);
   assert.match(html, /localStorage\.setItem\('kinomi\.theme'/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#fff9f4">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#17101f">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#f7f7f8">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#121214">/);
 });
 
 test('紹介ページから製作者情報ページへリンクがあり、sitemapにも載っている', () => {

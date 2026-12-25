@@ -15,30 +15,30 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     :root{color-scheme:light;
       --brand-yellow:#ffc400;--brand-orange:#ff7a1a;--brand-pink:#ec2e8c;--brand-purple:#7b2ff7;--brand-blue:#1e88e5;
       --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
-      --bg:#fff9f4;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#fdf1f7;--line:#ead9e6;
-      --text:#241a2e;--ink:var(--text);--muted:#5d4f6b;--sub:var(--muted);
+      --bg:#f7f7f8;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#f0f0f2;--line:#e2e2e6;
+      --text:#1a1a1c;--ink:var(--text);--muted:#5c5c62;--sub:var(--muted);
       --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
       --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
-      --header-bg:rgba(255,249,244,.92);--input-bg:#ffffff;--code-bg:#f7eaf3;--code-text:#241a2e;
+      --header-bg:rgba(247,247,248,.92);--input-bg:#ffffff;--code-bg:#f0f0f2;--code-text:#1a1a1c;
       --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
       --blue:#1565c0;--blue-l:#e3f0fc;--success:#1e7a46;--success-l:#e2f4e9;
-      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#241a2e;}
+      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#1a1a1c;}
     @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
-      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
-      --text:#f8f1fb;--muted:#cdbad9;
+      --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
+      --text:#f2f2f3;--muted:#b8b8be;
       --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
-      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
-      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}}
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#0d0d0f;}}
     :root[data-theme="dark"]{color-scheme:dark;
-      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
-      --text:#f8f1fb;--muted:#cdbad9;
+      --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
+      --text:#f2f2f3;--muted:#b8b8be;
       --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
-      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
-      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#0d0d0f;}
     .theme-toggle{background:var(--surface-2);color:var(--text);border:1px solid var(--line);
       border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
     .theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
@@ -69,7 +69,7 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .phase{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
   .phase span{font-size:11.5px;padding:2px 10px;border-radius:999px;background:var(--surface-2);color:var(--sub)}
   .phase span.done{background:var(--green-l);color:var(--green-d);font-weight:700}
-  .phase span.now{background:var(--brand-orange);color:#241a2e;font-weight:700}
+  .phase span.now{background:var(--brand-orange);color:#1a1a1c;font-weight:700}
   .task{border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-bottom:9px;font-size:13px}
   .task .t{font-weight:700}
   .task .m{color:var(--sub);font-size:12px;margin-top:2px}

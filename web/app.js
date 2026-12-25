@@ -115,6 +115,7 @@ function chatHistory() {
 function saveChatHistory(items) {
   localStorage.setItem('kinomi.chatHistory', JSON.stringify(items.slice(-200)));
   renderContextUsage();
+  if (typeof renderChat === 'function') renderChat();
 }
 // src/llm.js estimateTokens と同じ概算（CJK約1文字=1、他は約4文字=1）。
 function estimateTokens(text) {
@@ -224,6 +225,13 @@ function refreshConnStatus() {
   setStatus('connStatus',
     store.token ? `ログイン中（${server.name}）` : `未ログイン（${server.name}）`,
     store.token ? 'ok' : '');
+  const account = $('accountName');
+  if (account) account.textContent = currentUser?.username || server.username || '未ログイン';
+  const top = $('topbarServer');
+  if (top) top.textContent = server.name;
+  const authName = $('authServerName');
+  if (authName) authName.textContent = `${server.name}（${server.url}）`;
+  if (typeof renderAuthView === 'function') renderAuthView();
 }
 
 // ---- 接続先サーバーの選択・追加・編集・削除・接続テスト ----
@@ -310,6 +318,7 @@ async function refreshPublicSettings(server, seq) {
       lines.push('ログインが必要です。');
     }
     setStatus('publicSettingsStatus', lines.join(' '), 'ok');
+    if (typeof renderSignupAvailability === 'function') renderSignupAvailability(settings);
     return settings;
   } catch (err) {
     if (seq !== serverStateSeq) return null;
@@ -348,10 +357,24 @@ async function refreshForcedLlmStatus(server, seq) {
     const data = await response.json().catch(() => null);
     if (seq !== serverStateSeq) return;
     if (data?.forced) {
+      const sel = $('modelSelect');
+      if (sel) {
+        sel.innerHTML = '';
+        const opt = document.createElement('option');
+        opt.value = data.model || '';
+        opt.textContent = `モデル: ${data.model || '(未指定)'}（admin固定）`;
+        sel.appendChild(opt);
+        sel.disabled = true;
+      }
       setStatus('forcedLlmStatus',
         `LLM強制適用中: ${data.baseUrl || ''} / ${data.model || ''}`
         + `${data.hasApiKey ? '（APIキー設定済み）' : ''}（admin設定により固定）`, 'ok');
     } else {
+      const sel = $('modelSelect');
+      if (sel) {
+        sel.innerHTML = '<option value="">モデル: 実行デバイスのローカル設定</option>';
+        sel.disabled = false;
+      }
       setStatus('forcedLlmStatus', 'LLM強制適用: なし（各端末のローカル設定を使用します）。');
     }
   } catch (err) {
@@ -485,6 +508,115 @@ async function applyPendingServerEdit() {
   if (typedPassword) $('password').value = typedPassword;
 }
 
+
+// ---- 入口画面・サイドバー・ダイアログ制御 ----
+let authMode = 'choice'; // choice | login | signup
+let authOverlayOpen = false; // ログイン中に接続先サーバーを開いたとき
+
+function showAuthForm(mode) {
+  authMode = mode;
+  $('authActions').hidden = mode !== 'choice';
+  $('loginForm').hidden = mode !== 'login';
+  $('signupForm').hidden = mode !== 'signup';
+  const focusId = mode === 'login' ? 'username' : mode === 'signup' ? 'signupUsername' : '';
+  if (focusId) $(focusId).focus();
+}
+
+function renderAuthView() {
+  const loggedIn = Boolean(store.token);
+  $('authView').hidden = loggedIn && !authOverlayOpen;
+  $('authCloseBtn').hidden = !loggedIn;
+  if (!loggedIn && authMode === 'choice') showAuthForm('choice');
+}
+
+function renderSignupAvailability(settings) {
+  const allowed = !settings || settings.allowSignup;
+  $('showSignupBtn').disabled = !allowed;
+  $('signupBtn').disabled = !allowed;
+  $('signupNote').textContent = allowed
+    ? '最初のアカウントを作成すると、そのアカウントが管理者になります。作成後は自動でログインして、そのままチャットへ進みます。'
+    : 'このサーバーでは新規アカウント登録が無効化されています。管理者にアカウント作成を依頼してください。';
+}
+
+function openDialog(name) {
+  const dlg = document.querySelector(`dialog[data-dialog="${name}"]`);
+  if (!dlg) return;
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
+  else dlg.setAttribute('open', '');
+}
+
+function showPanel(name) {
+  document.body.classList.remove('sidebar-open');
+  document.querySelectorAll('[data-nav]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.nav === name));
+  if (name !== 'chat') { openDialog(name); return; }
+  document.querySelectorAll('dialog.app-dialog[open]').forEach((d) => d.close?.());
+  $('instruction').focus();
+}
+
+function renderChat() {
+  const history = chatHistory();
+  const box = $('chatMessages');
+  if (!box) return;
+  $('chatEmpty').hidden = history.length > 0;
+  box.innerHTML = history.map((m) => {
+    const role = m.role === 'user' ? 'user' : 'assistant';
+    return `<div class="msg ${role}"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
+  }).join('');
+  const users = history.filter((m) => m.role === 'user').slice(-12).reverse();
+  $('historyList').innerHTML = users.length
+    ? users.map((m) => `<button type="button" class="history-item" title="${escapeHtml(m.content)}">${escapeHtml(m.content)}</button>`).join('')
+    : '<div class="empty" style="padding:4px 10px">まだ履歴がありません</div>';
+  const scroll = $('chatScroll');
+  if (scroll) scroll.scrollTop = scroll.scrollHeight;
+}
+
+function newChat() {
+  saveChatHistory([]);
+  $('instruction').value = '';
+  setStatus('taskStatus', '');
+  showPanel('chat');
+}
+
+// アカウント作成。サーバーは作成と同時にトークンを返すので自動ログインになる。
+// 最初の登録者はサーバー仕様で自動的にadminになる。
+async function signup() {
+  await applyPendingServerEdit();
+  const username = $('signupUsername').value.trim();
+  const password = $('signupPassword').value;
+  if (!username) throw new Error('ユーザー名を入力してください');
+  if (password.length < 8) throw new Error('パスワードは8文字以上にしてください');
+  if (password !== $('signupPasswordConfirm').value) {
+    throw new Error('確認用パスワードが一致しません');
+  }
+  const serverId = serverRegistry.activeServerId;
+  const result = await api('POST', '/api/signup', { username, password });
+  const token = result?.token || result?.accessToken;
+  if (!token) throw new Error('サーバーからトークンが返りませんでした');
+  saveServerRegistry(setServerSession(serverRegistry, serverId, {
+    token, username: result?.user?.username || username,
+  }));
+  currentUser = result?.user || null;
+  $('signupPassword').value = '';
+  $('signupPasswordConfirm').value = '';
+  authOverlayOpen = false;
+  refreshConnStatus();
+  setStatus('signupStatus',
+    currentUser?.role === 'admin'
+      ? 'アカウントを作成しました（管理者としてログイン中）'
+      : 'アカウントを作成しました', 'ok');
+  log(`アカウント作成・ログイン: ${username}`);
+  await refreshServerPublicState().catch(() => {});
+  await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
+  startPolling();
+  await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
+  await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
+  await refreshLibrarySection().catch((e) => log(`ライブラリ取得失敗: ${e.message}`));
+  await refreshNotifySection().catch((e) => log(`通知設定取得失敗: ${e.message}`));
+  await refreshTokenSection().catch((e) => log(`トークン使用量取得失敗: ${e.message}`));
+  showPanel('chat');
+}
+
 async function login() {
   await applyPendingServerEdit();
   const serverId = serverRegistry.activeServerId;
@@ -504,8 +636,11 @@ async function login() {
   refreshConnStatus();
   await refreshServerPublicState().catch(() => {});
   await refreshAdminSection().catch((e) => log(`管理画面の確認失敗: ${e.message}`));
+  authOverlayOpen = false;
+  refreshConnStatus();
   setStatus('loginStatus', 'ログインしました', 'ok');
   log('ログイン成功');
+  showPanel('chat');
   startPolling();
   await refreshDevices().catch((e) => log(`デバイス取得失敗: ${e.message}`));
   await refreshKnowhow().catch((e) => log(`ノウハウ取得失敗: ${e.message}`));
@@ -532,7 +667,10 @@ function logout() {
   stopScreenshotAuto();
   if (screenshotTracker) screenshotTracker.clear();
   stopPolling();
+  authOverlayOpen = false;
+  authMode = 'choice';
   refreshConnStatus();
+  showAuthForm('choice');
   setStatus('loginStatus', 'ログアウトしました');
   log('ログアウト');
   // 未ログイン状態の公開設定・強制LLM表示（未ログイン使用の可否）を取り直す。
@@ -1995,6 +2133,73 @@ if ('serviceWorker' in navigator) {
     }
   });
 }
+
+
+// ---- 入口・サイドバー・ダイアログ配線 ----
+$('showLoginBtn').onclick = () => showAuthForm('login');
+$('showSignupBtn').onclick = () => showAuthForm('signup');
+$('toSignupBtn').onclick = () => showAuthForm('signup');
+$('toLoginBtn').onclick = () => showAuthForm('login');
+$('loginForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  guard('loginStatus', login)();
+});
+$('signupForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  guard('signupStatus', signup)();
+});
+$('authCloseBtn').onclick = () => { authOverlayOpen = false; renderAuthView(); };
+$('serverOpenBtn').onclick = () => {
+  authOverlayOpen = true;
+  $('serverDetails').open = true;
+  renderAuthView();
+};
+$('sidebarToggle').onclick = () => document.body.classList.toggle('sidebar-open');
+$('newChatBtn').onclick = newChat;
+document.querySelectorAll('[data-nav]').forEach((btn) => {
+  btn.onclick = () => showPanel(btn.dataset.nav);
+});
+document.querySelectorAll('dialog.app-dialog').forEach((dlg) => {
+  dlg.querySelector('[data-dialog-close]')?.addEventListener('click', () => dlg.close());
+  // 背景クリックで閉じる（Escは<dialog>標準）
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+});
+$('attachBtn').onclick = () => $('imageInput').click();
+$('instruction').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    guard('taskStatus', sendTask)();
+  }
+});
+let settingsTab = 'notify';
+const settingsTabNotes = {
+  notify: '通知・回答言語・口調などのユーザー設定を開きます。',
+  token: '週次トークン使用量と上限を確認します。',
+  devices: 'この端末の登録と実行デバイス一覧を開きます。',
+  alarm: '完了・承認要求のアラーム設定を開きます。',
+  admin: 'サーバー設定・ユーザー管理（管理者のみ）を開きます。',
+};
+$('settingsOpenBtn').onclick = () => {
+  const dlg = $('settingsDialog');
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
+  else dlg.setAttribute('open', '');
+};
+document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+  btn.onclick = () => {
+    settingsTab = btn.dataset.settingsTab;
+    document.querySelectorAll('[data-settings-tab]').forEach((b) =>
+      b.classList.toggle('active', b === btn));
+    $('settingsTabNote').textContent = settingsTabNotes[settingsTab] || '';
+  };
+});
+$('settingsTabOpenBtn').onclick = () => openDialog(settingsTab);
+$('settingsDialog').querySelector('[data-dialog-close]')
+  ?.addEventListener('click', () => $('settingsDialog').close());
+$('settingsDialog').addEventListener('click', (e) => {
+  if (e.target === $('settingsDialog')) $('settingsDialog').close();
+});
+renderChat();
+renderAuthView();
 
 refreshConnStatus();
 renderApprovals();

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Kinomi Remote</title>
+<title>Kinomi — 自宅で動くAIエージェント</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff9f4">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17101f">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121214">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -25,30 +25,30 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     :root{color-scheme:light;
       --brand-yellow:#ffc400;--brand-orange:#ff7a1a;--brand-pink:#ec2e8c;--brand-purple:#7b2ff7;--brand-blue:#1e88e5;
       --brand-gradient:linear-gradient(120deg,var(--brand-yellow),var(--brand-orange),var(--brand-pink),var(--brand-purple),var(--brand-blue));
-      --bg:#fff9f4;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#fdf1f7;--line:#ead9e6;
-      --text:#241a2e;--ink:var(--text);--muted:#5d4f6b;--sub:var(--muted);
+      --bg:#f7f7f8;--panel:#ffffff;--card:#ffffff;--surface:#ffffff;--surface-2:#f0f0f2;--line:#e2e2e6;
+      --text:#1a1a1c;--ink:var(--text);--muted:#5c5c62;--sub:var(--muted);
       --accent:#b3126f;--accent-strong:#8e0e59;--accent-soft:#fde7f3;--on-accent:#ffffff;
       --btn-gradient:linear-gradient(120deg,#c2187a,#6d28d9);
-      --header-bg:rgba(255,249,244,.92);--input-bg:#ffffff;--code-bg:#f7eaf3;--code-text:#241a2e;
+      --header-bg:rgba(247,247,248,.92);--input-bg:#ffffff;--code-bg:#f0f0f2;--code-text:#1a1a1c;
       --danger:#b3261e;--red:var(--danger);--red-l:#fde9e7;--amber:#8a5a00;--amber-l:#fdf0d3;
       --blue:#1565c0;--blue-l:#e3f0fc;--success:#1e7a46;--success-l:#e2f4e9;
-      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#241a2e;}
+      --green:var(--accent);--green-d:var(--accent-strong);--green-l:var(--accent-soft);--dark:#1a1a1c;}
     @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
-      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
-      --text:#f8f1fb;--muted:#cdbad9;
+      --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
+      --text:#f2f2f3;--muted:#b8b8be;
       --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
-      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
-      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}}
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#0d0d0f;}}
     :root[data-theme="dark"]{color-scheme:dark;
-      --bg:#17101f;--panel:#22172f;--card:#22172f;--surface:#22172f;--surface-2:#2b1c3d;--line:#433157;
-      --text:#f8f1fb;--muted:#cdbad9;
+      --bg:#121214;--panel:#1c1c1f;--card:#1c1c1f;--surface:#1c1c1f;--surface-2:#242428;--line:#333338;
+      --text:#f2f2f3;--muted:#b8b8be;
       --accent:#ff7ac0;--accent-strong:#ffa4d2;--accent-soft:#3d1d38;--on-accent:#2a0a1e;
       --btn-gradient:linear-gradient(120deg,#d81b7f,#7b2ff7);
-      --header-bg:rgba(23,16,31,.92);--input-bg:#1c1228;--code-bg:#2b1c3d;--code-text:#f8f1fb;
+      --header-bg:rgba(18,18,20,.92);--input-bg:#17171a;--code-bg:#242428;--code-text:#f2f2f3;
       --danger:#ff9d94;--red-l:#3d1d22;--amber:#ffc95e;--amber-l:#3a2c10;
-      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#120b1a;}
+      --blue:#7cc0ff;--blue-l:#17324f;--success:#6fe3a5;--success-l:#143526;--dark:#0d0d0f;}
     .theme-toggle{background:var(--surface-2);color:var(--text);border:1px solid var(--line);
       border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
     .theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
@@ -102,53 +102,286 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
   .thumb img { width:96px; height:72px; object-fit:cover; border-radius:8px; border:1px solid var(--line); display:block; }
   .thumb .name { font-size:11px; color:var(--muted); margin-top:3px; word-break:break-all; }
   .thumb button { position:absolute; top:4px; right:4px; padding:2px 8px; font-size:12px;
-    background:rgba(23,16,31,.85); color:#fff; }
+    background:rgba(18,18,20,.85); color:#fff; }
   .screenshot-view { margin-top:12px; }
   .screenshot-view img { max-width:100%; border-radius:10px; border:1px solid var(--line); display:block; }
+
+  /* ===== 大手AI風レイアウト (入口 / サイドバー / チャット) ===== */
+  body{height:100dvh;overflow:hidden}
+  .topbar{height:52px;padding:0 14px;display:flex;align-items:center;gap:10px;
+    border-bottom:1px solid var(--line);background:var(--header-bg);backdrop-filter:blur(8px)}
+  .topbar .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
+  .topbar .spacer{flex:1}
+  .icon-btn{padding:7px 11px;border-radius:999px;font-size:14px;line-height:1}
+  .layout{display:flex;height:calc(100dvh - 52px)}
+  .sidebar{width:264px;flex:0 0 264px;border-right:1px solid var(--line);background:var(--surface-2);
+    display:flex;flex-direction:column;padding:12px;gap:6px;overflow-y:auto}
+  .sidebar .new-chat{width:100%;padding:12px;border-radius:12px;font-weight:700;text-align:left}
+  .side-label{font-size:11px;color:var(--muted);margin:12px 4px 2px;letter-spacing:.06em}
+  .side-nav{display:grid;gap:2px}
+  .side-nav button{text-align:left;border:0;background:transparent;padding:9px 10px;border-radius:9px;font-size:14px}
+  .side-nav button:hover{background:var(--accent-soft)}
+  .side-nav button.active{background:var(--accent-soft);color:var(--accent);font-weight:700}
+  .history-list{display:grid;gap:2px}
+  .history-item{text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:9px;
+    font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .history-item:hover{background:var(--accent-soft);color:var(--text)}
+  .sidebar .side-bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}
+  .account-line{display:flex;align-items:center;gap:8px;font-size:13px;padding:4px}
+  .avatar{width:28px;height:28px;border-radius:50%;background:var(--brand-gradient);flex:0 0 28px}
+  .content{flex:1;min-width:0;overflow-y:auto}
+  .content-inner{max-width:880px;margin:0 auto;padding:18px 16px 40px;display:grid;gap:16px}
+  .panel-off{display:none!important}
+  /* チャット */
+  .chat-panel{display:flex;flex-direction:column;min-height:calc(100dvh - 52px)}
+  .chat-scroll{flex:1;overflow-y:auto}
+  .chat-inner{max-width:820px;margin:0 auto;padding:24px 16px;display:grid;gap:14px;width:100%}
+  .chat-empty{text-align:center;padding:9vh 12px 4vh}
+  .chat-empty img{width:72px;height:72px;border-radius:18px}
+  .chat-empty h2{font-size:26px;margin:16px 0 6px;background:var(--brand-gradient);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .chat-empty p{color:var(--muted);margin:0}
+  .msg{display:flex;gap:10px}
+  .msg .bubble{max-width:82%;padding:11px 15px;border-radius:18px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  .msg.user{justify-content:flex-end}
+  .msg.user .bubble{background:var(--btn-gradient);color:#fff;border-bottom-right-radius:6px}
+  .msg.assistant .bubble{background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:6px}
+  .composer-wrap{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 32%);padding:10px 16px 16px}
+  .composer{max-width:820px;margin:0 auto;background:var(--input-bg);border:1px solid var(--line);
+    border-radius:22px;padding:10px 12px;box-shadow:0 8px 28px rgba(0,0,0,.12)}
+  .composer textarea{border:0;background:transparent;min-height:52px;max-height:180px;padding:6px 8px;resize:none}
+  .composer textarea:focus{outline:none}
+  .composer:focus-within{border-color:var(--accent)}
+  .composer-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .composer-bar select{width:auto;max-width:220px;padding:7px 9px;border-radius:999px;font-size:13px}
+  .send-btn{margin-left:auto;width:40px;height:40px;border-radius:50%;padding:0;font-size:17px}
+  .composer-note{max-width:820px;margin:7px auto 0;text-align:center;font-size:11.5px;color:var(--muted)}
+  /* 入口 (未ログイン) */
+  .auth-view{position:fixed;inset:0;z-index:40;background:var(--bg);overflow-y:auto;
+    display:flex;align-items:center;justify-content:center;padding:22px 16px}
+  .auth-view[hidden]{display:none!important}
+  .auth-card{width:100%;max-width:420px;text-align:center}
+  .auth-card .logo{width:84px;height:84px;border-radius:22px}
+  .auth-card h1{font-size:34px;margin:16px 0 4px}
+  .auth-card .catch{font-size:17px;font-weight:700;background:var(--brand-gradient);
+    -webkit-background-clip:text;background-clip:text;color:transparent;margin:0 0 8px}
+  .auth-card .lead{color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 22px}
+  .auth-actions{display:grid;gap:10px}
+  .auth-actions button{padding:14px;border-radius:999px;font-size:16px;font-weight:700}
+  .auth-form{text-align:left;background:var(--panel);border:1px solid var(--line);
+    border-radius:18px;padding:20px;margin-top:16px}
+  .auth-form h2{margin:0 0 4px;font-size:19px}
+  .auth-form .note{color:var(--muted);font-size:13px;line-height:1.65;margin:0 0 8px}
+  .auth-form button.primary{width:100%;padding:13px;border-radius:999px;font-size:15px;margin-top:16px}
+  .auth-switch{margin-top:14px;font-size:13.5px;color:var(--muted)}
+  .auth-switch button{border:0;background:none;color:var(--accent);font-weight:700;padding:2px}
+  .auth-server{margin-top:18px;text-align:left;font-size:13px;color:var(--muted)}
+  .auth-server summary{cursor:pointer;text-align:center;padding:6px}
+  .auth-links{margin-top:18px;font-size:13px;display:flex;gap:16px;justify-content:center}
+  .auth-links a{color:var(--muted)}
+  .auth-close{position:absolute;top:14px;right:16px}
+  @media (max-width:820px){
+    .sidebar{position:fixed;z-index:30;top:52px;bottom:0;left:0;transform:translateX(-105%);
+      transition:transform .22s;box-shadow:8px 0 30px rgba(0,0,0,.18)}
+    body.sidebar-open .sidebar{transform:none}
+    .msg .bubble{max-width:92%}
+  }
+  @media (min-width:821px){ #sidebarToggle{display:none} }
+
+  dialog.app-dialog{border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--text);
+    width:min(760px,calc(100vw - 28px));max-height:calc(100dvh - 48px);padding:0;overflow:hidden}
+  dialog.app-dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
+  .dialog-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .dialog-head h2{font-size:16px;margin:0;flex:1}
+  .dialog-body{overflow-y:auto;max-height:calc(100dvh - 118px);padding:16px}
+  .dialog-body>section{border:0;padding:0;background:transparent}
+
+  .model-picker select{width:auto;max-width:min(46vw,340px);padding:7px 12px;border-radius:999px;
+    font-weight:600;font-size:13.5px;background:var(--surface-2)}
+  .settings-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .settings-tabs button{border-radius:999px;padding:8px 14px}
+  .settings-tabs button.active{background:var(--btn-gradient);color:#fff;border-color:transparent;font-weight:700}
 </style>
 </head>
 <body>
-<header>
-  <img src="/icons/icon-192.png" alt="" width="32" height="32" style="border-radius:8px">
-  <h1>Kinomi Remote</h1>
-  <span class="sub">ブラウザ / Android 共通の操作クライアント</span>
-  <span id="connStatus" class="status">未ログイン</span>
-  <a href="index.html" style="color:var(--muted);font-size:13px">← Kinomi紹介ページへ</a>
-  <a href="about.html" style="color:var(--muted);font-size:13px">製作者情報</a>
+<header class="topbar">
+  <button id="sidebarToggle" class="icon-btn" type="button" aria-label="メニューを開閉">☰</button>
+  <span class="brand"><img src="/icons/icon-192.png" alt="" width="28" height="28" style="border-radius:7px">Kinomi</span>
+  <label class="model-picker" title="使用モデル（admin強制設定がある場合は固定）">
+    <select id="modelSelect" aria-label="モデル選択">
+      <option value="">モデル: 実行デバイスのローカル設定</option>
+    </select>
+  </label>
+  <span class="sub" id="topbarServer"></span>
+  <span class="spacer"></span>
   <button class="theme-toggle" type="button">テーマ切替</button>
 </header>
-<main>
-  <section>
-    <h2>接続・ログイン</h2>
-    <label for="serverSelect">接続先サーバー</label>
-    <select id="serverSelect"></select>
-    <label for="serverName">サーバー名</label>
-    <input id="serverName" placeholder="例: 自宅サーバー" autocomplete="off">
-    <label for="serverUrl">サーバーURL</label>
-    <input id="serverUrl" type="url" placeholder="https://kinomi.enoki.xyz" autocomplete="url">
-    <div class="row">
-      <button id="serverAddBtn" type="button">サーバーを追加</button>
-      <button id="serverSaveBtn" type="button">編集を保存</button>
-      <button id="serverRemoveBtn" type="button" class="danger">削除</button>
-      <button id="serverTestBtn" type="button">接続テスト</button>
-      <span id="serverStatus" class="status"></span>
-    </div>
-    <p class="status" id="publicSettingsStatus">サーバーの公開設定を確認中…</p>
-    <p class="status" id="forcedLlmStatus"></p>
-    <label for="username">ユーザー名</label>
-    <input id="username" autocomplete="username">
-    <label for="password">パスワード</label>
-    <input id="password" type="password" autocomplete="current-password">
-    <div class="row">
-      <button id="loginBtn" class="primary">ログイン</button>
-      <button id="logoutBtn">ログアウト</button>
-      <span id="loginStatus" class="status"></span>
-    </div>
-    <p class="status">ログイン状態（トークン・デバイス登録）はサーバーごとに分けて保存されます。
-      サーバーを切り替えると、そのサーバー用のログイン状態に切り替わります。</p>
-  </section>
 
-  <section>
+<div id="authView" class="auth-view" hidden>
+  <button id="authCloseBtn" class="icon-btn auth-close" type="button" hidden aria-label="閉じる">✕</button>
+  <div class="auth-card">
+    <img class="logo" src="/icons/icon-512.png" alt="Kinomi">
+    <h1>Kinomi</h1>
+    <p class="catch">自宅で動くAIエージェント</p>
+    <p class="lead">自宅のLLMで、コーディングも秘書仕事も。<br>ログインして、すぐにチャットを始められます。</p>
+    <div class="auth-actions" id="authActions">
+      <button id="showLoginBtn" class="primary" type="button">ログイン</button>
+      <button id="showSignupBtn" type="button">アカウントを作成</button>
+    </div>
+    <form id="loginForm" class="auth-form" hidden>
+      <h2>おかえりなさい</h2>
+      <p class="note">アカウントにログインしてチャットを開きます。</p>
+      <label for="username">ユーザー名</label>
+      <input id="username" autocomplete="username">
+      <label for="password">パスワード</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <button id="loginBtn" class="primary" type="submit">ログイン</button>
+      <p id="loginStatus" class="status" role="alert"></p>
+      <p class="auth-switch">アカウントがありませんか？
+        <button id="toSignupBtn" type="button">アカウントを作成</button></p>
+    </form>
+    <form id="signupForm" class="auth-form" hidden>
+      <h2>アカウントを作成</h2>
+      <p class="note" id="signupNote">最初のアカウントを作成すると、そのアカウントが管理者になります。
+        作成後は自動でログインして、そのままチャットへ進みます。</p>
+      <label for="signupUsername">ユーザー名</label>
+      <input id="signupUsername" autocomplete="username">
+      <label for="signupPassword">パスワード（8文字以上）</label>
+      <input id="signupPassword" type="password" autocomplete="new-password">
+      <label for="signupPasswordConfirm">パスワード（確認）</label>
+      <input id="signupPasswordConfirm" type="password" autocomplete="new-password">
+      <button id="signupBtn" class="primary" type="submit">アカウントを作成して始める</button>
+      <p id="signupStatus" class="status" role="alert"></p>
+      <p class="auth-switch">すでにアカウントをお持ちですか？
+        <button id="toLoginBtn" type="button">ログイン</button></p>
+    </form>
+    <details class="auth-server" id="serverDetails">
+      <summary>接続先サーバー: <span id="authServerName"></span></summary>
+      <label for="serverSelect">接続先サーバー</label>
+      <select id="serverSelect"></select>
+      <label for="serverName">サーバー名</label>
+      <input id="serverName" placeholder="例: 自宅サーバー" autocomplete="off">
+      <label for="serverUrl">サーバーURL</label>
+      <input id="serverUrl" type="url" placeholder="https://kinomi.enoki.xyz" autocomplete="url">
+      <div class="row">
+        <button id="serverAddBtn" type="button">サーバーを追加</button>
+        <button id="serverSaveBtn" type="button">編集を保存</button>
+        <button id="serverRemoveBtn" type="button" class="danger">削除</button>
+        <button id="serverTestBtn" type="button">接続テスト</button>
+        <span id="serverStatus" class="status"></span>
+      </div>
+      <p class="status" id="publicSettingsStatus">サーバーの公開設定を確認中…</p>
+      <p class="status" id="forcedLlmStatus"></p>
+      <p class="status">ログイン状態（トークン・デバイス登録）はサーバーごとに分けて保存されます。</p>
+    </details>
+    <div class="auth-links">
+      <a href="index.html">Kinomi紹介ページ</a>
+      <a href="about.html">製作者情報</a>
+    </div>
+  </div>
+</div>
+
+<div class="layout">
+
+<aside class="sidebar" id="sidebar">
+  <button id="newChatBtn" class="primary new-chat" type="button">＋ 新規チャット</button>
+  <div class="side-label">履歴</div>
+  <div id="historyList" class="history-list"></div>
+  <div class="side-label">メニュー</div>
+  <nav class="side-nav" aria-label="メインメニュー">
+    <button type="button" data-nav="chat" class="active">チャット</button>
+    <button type="button" data-nav="devices">デバイス</button>
+    <button type="button" data-nav="screenshot">リモート画面</button>
+    <button type="button" data-nav="library">ライブラリ</button>
+    <button type="button" data-nav="knowhow">ノウハウ</button>
+    <button type="button" data-nav="schedule">スケジュール / リマインド</button>
+    <button type="button" data-nav="notify">通知・言語設定</button>
+    <button type="button" data-nav="token">トークン使用量</button>
+    <button type="button" data-nav="alarm">アラーム</button>
+    <button type="button" data-nav="admin">サーバー設定（管理者）</button>
+    <button type="button" data-nav="log">ログ</button>
+  </nav>
+  <div class="side-bottom">
+    <button id="settingsOpenBtn" type="button">⚙ 設定</button>
+    <button id="serverOpenBtn" type="button">接続先サーバー</button>
+    <div class="account-line"><span class="avatar" aria-hidden="true"></span>
+      <span id="accountName">未ログイン</span></div>
+    <span id="connStatus" class="status">未ログイン</span>
+    <button id="logoutBtn" type="button">ログアウト</button>
+  </div>
+</aside>
+
+<div class="content" id="content">
+
+<div data-panel="chat" class="panel chat-panel">
+  <div class="chat-scroll" id="chatScroll">
+    <div class="chat-inner">
+      <div class="chat-empty" id="chatEmpty">
+        <img src="/icons/icon-512.png" alt="">
+        <h2>何をお手伝いしましょうか？</h2>
+        <p>下の入力欄から指示を送ると、実行デバイスで作業が始まります。</p>
+      </div>
+      <div id="chatMessages" aria-live="polite"></div>
+<section data-panel="approvals" class="panel approval-panel">
+    <h2>承認要求</h2>
+    <div class="row" style="margin-top:0">
+      <button id="pollBtn">今すぐ確認</button>
+      <span class="status">ログイン中は5秒ごとに自動確認。5分で自動拒否。</span>
+    </div>
+    <ul id="approvalList" class="plain" style="margin-top:12px"></ul>
+  </section>
+    </div>
+  </div>
+  <div class="composer-wrap">
+    <div class="composer">
+      <textarea id="instruction" rows="2"
+        placeholder="Kinomiに指示する（例: shutokoのビルドを通して、失敗したら原因を報告して）"></textarea>
+      <div id="imageThumbs" class="thumbs"></div>
+      <div class="composer-bar">
+        <button id="attachBtn" class="icon-btn" type="button" title="画像を添付" aria-label="画像を添付">＋</button>
+        <select id="targetDevice" title="実行デバイス" aria-label="実行デバイス"></select>
+        <button id="compactContextBtn" class="icon-btn" type="button" title="コンテキスト圧縮">圧縮</button>
+        <span id="contextUsage" class="status">コンテキスト使用量を確認中…</span>
+        <button id="sendTaskBtn" class="primary send-btn" type="button" title="送信" aria-label="送信">↑</button>
+      </div>
+      <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
+        ここに画像をドロップ、またはクリックして選択（1枚5MBまで、PNG / JPEG / GIF / WebP）
+      </div>
+      <details>
+        <summary class="status" style="cursor:pointer">コンテキスト設定</summary>
+        <label class="check"><input type="checkbox" id="contextEnabled" checked>
+          自動圧縮を有効にする</label>
+        <div class="row">
+          <label>上限（推定トークン）<input id="contextLimit" type="number" min="1024" max="2000000" step="1024" value="32768" style="width:110px"></label>
+          <label>自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" min="10" max="100" value="75" style="width:70px"></label>
+        </div>
+        <p class="status">履歴が上限に近づくと、実行デバイス側で古い分を要約へ置き換えます。直近の履歴は原文のまま保持し、元の履歴はアーカイブに残します。</p>
+      </details>
+      <span id="taskStatus" class="status" role="alert"></span>
+    </div>
+    <p class="composer-note">Enterで改行、Ctrl+Enterで送信。大きな画像はサーバーの中継ペイロード上限に当たる場合があります。</p>
+  </div>
+</div>
+
+
+<dialog class="app-dialog" id="settingsDialog" aria-label="設定">
+<div class="dialog-head"><h2>設定</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body">
+  <div class="settings-tabs" role="tablist">
+    <button type="button" data-settings-tab="notify" class="active">一般・通知・言語</button>
+    <button type="button" data-settings-tab="token">アカウント・使用量</button>
+    <button type="button" data-settings-tab="devices">デバイス</button>
+    <button type="button" data-settings-tab="alarm">アラーム</button>
+    <button type="button" data-settings-tab="admin">管理者</button>
+  </div>
+  <p class="status" id="settingsTabNote">通知・回答言語・口調などのユーザー設定を開きます。</p>
+  <div class="row"><button id="settingsTabOpenBtn" class="primary" type="button">開く</button></div>
+</div></dialog>
+<div class="content-inner" id="panelWrap">
+<dialog class="app-dialog" data-dialog="devices" aria-label="デバイス">
+<div class="dialog-head"><h2>デバイス</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="devices" class="panel">
     <h2>デバイス</h2>
     <div class="row" style="margin-top:0">
       <button id="registerBtn">この端末を登録</button>
@@ -156,40 +389,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="deviceStatus" class="status"></span>
     </div>
     <ul id="deviceList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
-    <h2>タスク指示</h2>
-    <label for="targetDevice">実行デバイス</label>
-    <select id="targetDevice"></select>
-    <label for="instruction">指示</label>
-    <textarea id="instruction" placeholder="例: shutokoのビルドを通して、失敗したら原因を報告して"></textarea>
-    <label>画像添付（1枚5MBまで、PNG / JPEG / GIF / WebP）</label>
-    <div id="imageDropzone" class="dropzone" role="button" tabindex="0">
-      ここに画像をドロップ、またはクリックして選択
-    </div>
-    <input id="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp"
-      multiple hidden>
-    <div id="imageThumbs" class="thumbs"></div>
-    <p class="status">注意: サーバーの中継ペイロード上限は既定64KBのため、大きな画像は
-      そのままでは送れません。サーバー側で RELAY_MAX_PAYLOAD_BYTES を引き上げてください
-      （例: 10485760 で10MB）。上限を超える場合は送信前にエラー表示します。</p>
-    <div class="row">
-      <button id="sendTaskBtn" class="primary">送信</button>
-      <button id="compactContextBtn" type="button">コンテキスト圧縮</button>
-      <span id="contextUsage" class="status">コンテキスト使用量を確認中…</span>
-      <span id="taskStatus" class="status"></span>
-    </div>
-    <label class="check"><input type="checkbox" id="contextEnabled" checked>
-      自動圧縮を有効にする</label>
-    <div class="row">
-      <label>上限（推定トークン）<input id="contextLimit" type="number" min="1024" max="2000000" step="1024" value="32768" style="width:110px"></label>
-      <label>自動圧縮しきい値（上限の%）<input id="contextThreshold" type="number" min="10" max="100" value="75" style="width:70px"></label>
-    </div>
-    <p class="status">履歴が上限に近づくと、実行デバイス側で古い分を要約へ置き換えます。直近の履歴は原文のまま保持し、元の履歴はアーカイブに残します。</p>
-  </section>
-
-  <section>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="screenshot" aria-label="リモート画面確認">
+<div class="dialog-head"><h2>リモート画面確認</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="screenshot" class="panel">
     <h2>リモート画面確認</h2>
     <p class="status">上のタスク指示で選んだ実行デバイスのデスクトップ画面を取得して表示します。
       応答が無い場合は30秒でタイムアウトします。</p>
@@ -206,18 +409,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     <p class="status">注意: スクリーンショットPNGも中継ペイロード上限（既定64KB）に
       当たることがあります。その場合はサーバー側で RELAY_MAX_PAYLOAD_BYTES を
       引き上げてください。</p>
-  </section>
-
-  <section>
-    <h2>承認要求</h2>
-    <div class="row" style="margin-top:0">
-      <button id="pollBtn">今すぐ確認</button>
-      <span class="status">ログイン中は5秒ごとに自動確認。5分で自動拒否。</span>
-    </div>
-    <ul id="approvalList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="knowhow" aria-label="ノウハウ">
+<div class="dialog-head"><h2>ノウハウ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="knowhow" class="panel">
     <h2>ノウハウ</h2>
     <div class="row" style="margin-top:0">
       <button id="knowhowBtn">一覧を更新</button>
@@ -233,9 +428,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     <div class="row">
       <button id="khShareBtn" class="primary">共有する</button>
     </div>
-  </section>
-
-  <section id="librarySection" hidden>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="library" aria-label="ライブラリ">
+<div class="dialog-head"><h2>ライブラリ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="library" class="panel" id="librarySection" hidden>
     <h2>ライブラリ（スキル / パイプライン / マクロ）</h2>
     <p class="status">自分のアカウントに登録した再利用部品です。他のユーザーには見えません。</p>
     <div class="tabs" style="margin-top:10px">
@@ -285,9 +481,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="libFormStatus" class="status"></span>
     </div>
     <p class="status">「実行デバイスへ送る」は一覧の各項目から行えます（上のタスク指示で選んだ実行デバイス宛）。</p>
-  </section>
-
-  <section id="notifySection" hidden>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="notify" aria-label="通知・言語設定">
+<div class="dialog-head"><h2>通知・言語設定</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="notify" class="panel" id="notifySection" hidden>
     <h2>通知設定</h2>
     <p class="status">リマインド・スケジュール・タスク完了などの通知先を設定します。</p>
     <h3 style="font-size:14px;margin:16px 0 4px">この端末のプッシュ通知</h3>
@@ -331,9 +528,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     </div>
     <p class="status">メール通知は、サーバー側でメール送信が設定されている場合に送られます。
       未設定の場合は送信されず、その旨が結果に表示されます。</p>
-  </section>
-
-  <section id="tokenSection" hidden>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="token" aria-label="トークン使用量">
+<div class="dialog-head"><h2>トークン使用量</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="token" class="panel" id="tokenSection" hidden>
     <h2>トークン使用量</h2>
     <p class="status" id="tokenUsageLabel">確認中…</p>
     <div class="row" style="margin-top:8px">
@@ -346,9 +544,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="tokenUsageStatus" class="status"></span>
     </div>
     <p class="status">週は月曜00:00 UTCに切り替わります。上限は管理者がユーザー毎に設定します（既定は無制限）。</p>
-  </section>
-
-  <section id="scheduleSection" hidden>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="schedule" aria-label="スケジュール / リマインド">
+<div class="dialog-head"><h2>スケジュール / リマインド</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="schedule" class="panel" id="scheduleSection" hidden>
     <h2>スケジュール / リマインド</h2>
     <p class="status">現在はこのブラウザに保存した分だけのローカル表示です
       （サーバーとの同期APIは未接続のため、他の端末とは共有されません）。</p>
@@ -366,9 +565,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <button id="scheduleAddBtn" class="primary">追加</button>
       <span id="scheduleStatus" class="status"></span>
     </div>
-  </section>
-
-  <section>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="alarm" aria-label="アラーム">
+<div class="dialog-head"><h2>アラーム</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="alarm" class="panel">
     <h2>アラーム</h2>
     <label class="check"><input type="checkbox" id="alarmAuto" checked>
       承認要求・タスク完了の通知で自動的に大きい音を鳴らす</label>
@@ -379,9 +579,10 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
     </div>
     <p class="status">Androidアプリではアラーム音量を最大にして鳴らします（マナーモードでも鳴ります）。
       ブラウザでは端末の音量やマナーモードは上書きできません。</p>
-  </section>
-
-  <section id="adminSection" hidden>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="admin" aria-label="サーバー設定（管理者）">
+<div class="dialog-head"><h2>サーバー設定（管理者）</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section id="adminSection" hidden>
     <h2>サーバー設定（管理者）</h2>
 
     <h3 style="font-size:14px;margin:16px 0 4px">基本設定</h3>
@@ -506,13 +707,16 @@ if(kinomiTheme==='light'||kinomiTheme==='dark')document.documentElement.dataset.
       <span id="adminUsersStatus" class="status"></span>
     </div>
     <ul id="adminUserList" class="plain" style="margin-top:12px"></ul>
-  </section>
-
-  <section>
+  </section></div></dialog>
+<dialog class="app-dialog" data-dialog="log" aria-label="ログ">
+<div class="dialog-head"><h2>ログ</h2><button class="icon-btn" type="button" data-dialog-close aria-label="閉じる">✕</button></div>
+<div class="dialog-body"><section data-panel="log" class="panel">
     <h2>ログ</h2>
     <pre id="log" class="log"></pre>
-  </section>
-</main>
+  </section></div></dialog>
+</div>
+</div>
+</div>
 <script type="module" src="alarm.js"></script>
 <script type="module" src="servers.js"></script>
 <script type="module" src="app.js"></script>

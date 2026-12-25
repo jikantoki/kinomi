@@ -100,15 +100,15 @@ test('設計書にファビコン・OGP・アイコン表示がある', () => {
   assert.match(html, /<meta property="og:image" content="https:\/\/kinomi\.enoki\.xyz\/ogp\.png">/);
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/);
   assert.match(html, /<meta name="twitter:image" content="https:\/\/kinomi\.enoki\.xyz\/ogp\.png">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#fff9f4">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#17101f">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#f7f7f8">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#121214">/);
 });
 
 test('Web画面のtheme-colorとアイコン表示が新テーマに揃っている', () => {
   for (const file of [FILES.index, FILES.app]) {
     const html = read(file);
-    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#fff9f4">/, file);
-    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#17101f">/, file);
+    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#f7f7f8">/, file);
+    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#121214">/, file);
     assert.match(html, /<img src="\/icons\/icon-192\.png"/, `${file} にアイコン表示が無い`);
     assert.doesNotMatch(html, /#101418|#4cc38a/, `${file} に旧テーマ色が残っている`);
   }
